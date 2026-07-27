@@ -54,3 +54,5 @@ jobs:
           name: VoiceLog-Windows-Offline-Setup
           path: packaging/windows/Output/*.exe
           if-no-files-found: error
+          # 本流程无 Release 附加步骤, Artifact 是唯一出口 —— 触发后请当天下载
+          retention-days: 1
