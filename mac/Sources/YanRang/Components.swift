@@ -124,10 +124,10 @@ struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(value)
-                .font(.system(size: 38, weight: .semibold))
+                .font(.system(size: 40, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(accent ? Color.brand : Color.appFg)
-            Text(label).font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+            Text(label).font(.system(size: 14)).foregroundStyle(Color.textTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -143,11 +143,11 @@ struct ConfigRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.system(size: 15))
+                .font(.system(size: 16))
                 .foregroundStyle(ok ? Color.ok : Color.danger)
-            Text(label).font(.system(size: 14, weight: .medium))
+            Text(label).font(.system(size: 15, weight: .medium))
             Text(detail)
-                .font(.system(size: 14))
+                .font(.system(size: 14.5))
                 .foregroundStyle(ok ? Color.textSecondary : Color.danger)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)

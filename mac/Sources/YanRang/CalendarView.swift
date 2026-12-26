@@ -57,7 +57,7 @@ struct CalendarView: View {
             // 星期表头
             HStack(spacing: 0) {
                 ForEach(weekdays, id: \.self) { w in
-                    Text(w).font(.system(size: 12)).foregroundStyle(Color.textTertiary)
+                    Text(w).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.textTertiary)
                         .frame(width: cell, height: 26)
                 }
             }
@@ -94,7 +94,7 @@ struct CalendarView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSel ? Color.brand : .clear)
                 Text("\(cal.component(.day, from: date))")
-                    .font(.system(size: 14, weight: isToday || isSel ? .semibold : .regular))
+                    .font(.system(size: 15, weight: isToday || isSel ? .semibold : .regular))
                     .foregroundStyle(dayColor(inMonth: inMonth, isToday: isToday, isSel: isSel))
                 // 有记录红点（选中时藏起，避免压在红底上）
                 if hasLog && !isSel {

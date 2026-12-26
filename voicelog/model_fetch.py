@@ -25,12 +25,15 @@ GITHUB_MODELS_BASE = "https://github.com/zhaozimin/VoxTerra/releases/download/mo
 MAC_MODEL_URL = GITHUB_MODELS_BASE + "/whisper-mlx-turbo.zip"   # macOS / MLX
 WIN_MODEL_URL = GITHUB_MODELS_BASE + "/whisper-ct2-turbo.zip"   # Windows / faster-whisper(CT2)
 
-# 四档模型(tiny/base/small/turbo)统一命名:whisper-{mlx|ct2}-{id}.zip,托管同一 models Release。
-MODEL_IDS = ("tiny", "base", "small", "turbo")
+# 五档识别模型：sensevoice(达摩院中文旗舰 ONNX) + 四档 Whisper(tiny/base/small/turbo)
+MODEL_IDS = ("sensevoice", "tiny", "base", "small", "turbo")
 
 
 def get_model_url(model_id: str, platform: str = "mac") -> str:
-    """按档位 id 取下载 URL。platform: mac→MLX(Apple Silicon) / win→CT2。"""
+    """按档位 id 取下载 URL。sensevoice 走 sherpa-onnx 官方 Release；其余 mac→MLX / win→CT2。"""
+    if model_id == "sensevoice":
+        from transcribe_sensevoice import SENSEVOICE_URL
+        return SENSEVOICE_URL
     eng = "mlx" if platform == "mac" else "ct2"
     return f"{GITHUB_MODELS_BASE}/whisper-{eng}-{model_id}.zip"
 
@@ -39,7 +42,7 @@ _MIN_WEIGHT = 1 << 20   # 1MB:whisper 权重均数百 MB,远高于此 → 挡住
 
 
 def model_ready(model_dir) -> bool:
-    """目录里有「足量」权重才算就绪。mlx: weights.*(.npz/.safetensors);CT2: model.bin。
+    """目录里有「足量」权重才算就绪。mlx: weights.*；CT2: model.bin；SenseVoice: model*.onnx + tokens.txt。
     带最小体积校验:中断/零字节残留通不过存在性以外的这道门。"""
     d = Path(model_dir)
     if not d.is_dir():
@@ -47,7 +50,15 @@ def model_ready(model_dir) -> bool:
     if any(w.stat().st_size >= _MIN_WEIGHT for w in d.glob("weights.*")):
         return True
     mb = d / "model.bin"
-    return mb.exists() and mb.stat().st_size >= _MIN_WEIGHT
+    if mb.exists() and mb.stat().st_size >= _MIN_WEIGHT:
+        return True
+    # 兼容 SenseVoice ONNX 目录布局(根目录或解压子目录含 tokens.txt + model*.onnx)
+    for cur in [d] + [p for p in d.iterdir() if p.is_dir()]:
+        if (cur / "tokens.txt").is_file() and any(
+            o.stat().st_size >= _MIN_WEIGHT for o in cur.glob("model*.onnx")
+        ):
+            return True
+    return False
 
 
 def model_status_key(downloading: bool, ready: bool, managed: bool) -> str:

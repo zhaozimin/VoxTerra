@@ -1,0 +1,1281 @@
+<!--
+[INPUT]: 依据言壤(VoiceLog) v1.2 源码(voicelog/、mac/、speaker.py)、本机硬件规格(Apple M4 Pro 24GB)、
+         参考开源项目 henjicc/say-it 源码与许可证调研、以及 zzm-daily-report 昨日工作报告脚本契约。
+[OUTPUT]: 言壤 v2.0「离线长音频转写 + 多说话人声纹分离 + U盘通宵批处理 + 早报融合」完整技术与产品方案(自包含离线 HTML)。
+[POS]: docs 模块的 2026-12-26 架构方案评审文档；开工前供子民审阅拍板，不改动任何业务代码。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>言壤 v2.0 架构方案 · 16–20h 离线录音声纹分离与晨报闭环</title>
+<style>
+:root {
+  --paper: #F7F5F0;
+  --surface: #FFFFFF;
+  --sunken: #EFECE5;
+  --ink: #171614;
+  --text-1: #262522;
+  --text-2: #4A4742;
+  --muted: #767168;
+  --line: rgba(23, 22, 20, .10);
+  --line-strong: rgba(23, 22, 20, .18);
+  --brand: #B92B27;
+  --brand-ink: #A62822;
+  --brand-soft: rgba(185, 43, 39, .08);
+  --brand-line: rgba(185, 43, 39, .32);
+  --ok: #1E7B4B;
+  --ok-soft: rgba(30, 123, 75, .10);
+  --warn: #A86008;
+  --warn-soft: rgba(168, 96, 8, .11);
+  --info: #225B9A;
+  --info-soft: rgba(34, 91, 154, .10);
+  --purple: #6B46A8;
+  --purple-soft: rgba(107, 70, 168, .10);
+  --shadow: 0 12px 36px rgba(28, 24, 18, .06);
+  --shadow-sm: 0 2px 8px rgba(28, 24, 18, .04);
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --serif: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #111110;
+    --surface: #1A1A18;
+    --sunken: #232320;
+    --ink: #F2F0EA;
+    --text-1: #DFDDD6;
+    --text-2: #B3B0A8;
+    --muted: #86827A;
+    --line: rgba(255, 255, 255, .09);
+    --line-strong: rgba(255, 255, 255, .16);
+    --brand: #E54D42;
+    --brand-ink: #F1756C;
+    --brand-soft: rgba(229, 77, 66, .14);
+    --brand-line: rgba(241, 117, 108, .38);
+    --ok: #4AC282;
+    --ok-soft: rgba(74, 194, 130, .14);
+    --warn: #EDAE52;
+    --warn-soft: rgba(237, 174, 82, .14);
+    --info: #6CA8EB;
+    --info-soft: rgba(108, 168, 235, .14);
+    --purple: #B695EE;
+    --purple-soft: rgba(182, 149, 238, .14);
+    --shadow: 0 14px 40px rgba(0, 0, 0, .32);
+    --shadow-sm: none;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--text-1);
+  font: 15.5px/1.76 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--brand-soft); color: var(--brand-ink); }
+a { color: var(--brand-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, .mono { font-family: var(--mono); }
+code {
+  font-size: .86em;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.progress-bar {
+  position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 99;
+  background: var(--brand); transform: scaleX(0); transform-origin: 0 50%;
+  transition: transform .08s linear;
+}
+
+.shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 28px 24px 96px;
+}
+
+/* ── Hero ── */
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  padding: 40px 42px 36px;
+  background: linear-gradient(135deg, #161514 0%, #24201D 58%, #4F1814 100%);
+  color: #FAF9F6;
+  box-shadow: var(--shadow);
+  margin-bottom: 24px;
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  width: 380px; height: 380px; right: -110px; top: -170px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.12);
+  box-shadow: 0 0 0 46px rgba(255,255,255,.03), 0 0 0 98px rgba(255,255,255,.02);
+  pointer-events: none;
+}
+.hero-kicker {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: rgba(255,255,255,.72);
+  background: rgba(255,255,255,.08);
+  padding: 4px 12px; border-radius: 999px;
+}
+.hero-kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: #EF4444; box-shadow: 0 0 10px #EF4444; }
+.hero h1 {
+  margin: 16px 0 12px;
+  font-family: var(--serif);
+  font-size: clamp(28px, 4vw, 42px);
+  line-height: 1.24;
+  letter-spacing: .01em;
+  font-weight: 700;
+  max-width: 820px;
+}
+.hero p.lead {
+  margin: 0;
+  max-width: 780px;
+  font-size: 16px;
+  line-height: 1.72;
+  color: rgba(255,255,255,.78);
+}
+.hero-meta {
+  display: flex; flex-wrap: wrap; gap: 8px 14px;
+  margin-top: 22px; font-size: 12.5px; color: rgba(255,255,255,.66);
+}
+.hero-meta span {
+  padding: 3px 10px; border-radius: 999px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.10);
+}
+
+/* ── KPI Strip ── */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+.kpi-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-sm);
+}
+.kpi-card small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.kpi-card strong {
+  display: block; font-size: 24px; line-height: 1.2; color: var(--ink);
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+}
+.kpi-card .sub { display: block; margin-top: 6px; font-size: 12.5px; color: var(--text-2); }
+.kpi-card.accent strong { color: var(--brand-ink); }
+.kpi-card.ok strong { color: var(--ok); }
+
+/* ── Main 2-column layout ── */
+.layout {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.toc {
+  position: sticky; top: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 18px 16px;
+  box-shadow: var(--shadow-sm);
+}
+.toc-title {
+  font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--muted); font-weight: 600; margin: 0 0 10px 8px;
+}
+.toc a {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 8px; border-radius: 8px;
+  font-size: 13.5px; color: var(--text-2);
+  transition: background .15s, color .15s;
+}
+.toc a .num { font-family: var(--mono); font-size: 11px; color: var(--muted); width: 18px; flex-shrink: 0; }
+.toc a:hover { background: var(--sunken); color: var(--ink); text-decoration: none; }
+.toc a.active { background: var(--brand-soft); color: var(--brand-ink); font-weight: 600; }
+.toc a.active .num { color: var(--brand-ink); }
+.toc-foot {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--muted); line-height: 1.55; padding-left: 8px;
+}
+
+/* ── Content Sections ── */
+main section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: 30px 32px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow-sm);
+  scroll-margin-top: 20px;
+}
+.sec-eyebrow {
+  display: inline-block; font-family: var(--mono); font-size: 11.5px;
+  letter-spacing: .1em; text-transform: uppercase;
+  color: var(--brand-ink); font-weight: 600; margin-bottom: 6px;
+}
+section h2 {
+  margin: 0 0 12px; font-size: 23px; line-height: 1.32;
+  color: var(--ink); letter-spacing: -.015em;
+}
+section h3 {
+  margin: 24px 0 10px; font-size: 16.5px; line-height: 1.4;
+  color: var(--ink); font-weight: 650;
+}
+section p { margin: 0 0 12px; }
+section ul, section ol { margin: 0 0 14px; padding-left: 1.35em; }
+section li { margin: 5px 0; }
+
+/* ── Badges & Callouts ── */
+.badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; line-height: 18px; vertical-align: middle;
+}
+.badge.brand { background: var(--brand-soft); color: var(--brand-ink); }
+.badge.ok { background: var(--ok-soft); color: var(--ok); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.info { background: var(--info-soft); color: var(--info); }
+.badge.purple { background: var(--purple-soft); color: var(--purple); }
+.badge.neutral { background: var(--sunken); color: var(--text-2); }
+
+.verdict-box {
+  border-left: 4px solid var(--brand);
+  background: var(--brand-soft);
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+  padding: 18px 20px;
+  margin: 16px 0 18px;
+}
+.verdict-box strong.headline { display: block; font-size: 17px; color: var(--ink); margin-bottom: 6px; }
+
+.callout {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  padding: 16px 18px;
+  margin: 16px 0;
+  background: var(--paper);
+}
+.callout.warn { border-color: rgba(168, 96, 8, .35); background: var(--warn-soft); }
+.callout.ok { border-color: rgba(30, 123, 75, .32); background: var(--ok-soft); }
+.callout-title { font-weight: 650; color: var(--ink); margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+
+/* ── Tables ── */
+.table-wrap { overflow-x: auto; margin: 14px 0 18px; border: 1px solid var(--line); border-radius: var(--r-md); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.62; }
+th {
+  text-align: left; padding: 10px 14px; font-weight: 650; color: var(--ink);
+  background: var(--sunken); border-bottom: 1px solid var(--line-strong);
+}
+td { padding: 11px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+
+/* ── Grids & Cards ── */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+.mini-card {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: var(--r-md); padding: 16px 18px;
+}
+.mini-card h4 { margin: 0 0 8px; font-size: 15px; color: var(--ink); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mini-card p { margin: 0; font-size: 13.8px; color: var(--text-2); }
+
+/* ── Pipeline Steps ── */
+.step-list { display: grid; gap: 12px; margin: 16px 0; }
+.step-item {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px;
+  padding: 16px 18px; border-radius: var(--r-md);
+  background: var(--paper); border: 1px solid var(--line);
+}
+.step-num {
+  width: 38px; height: 38px; border-radius: 10px;
+  background: var(--brand-soft); color: var(--brand-ink);
+  font-family: var(--mono); font-weight: 700; font-size: 15px;
+  display: flex; align-items: center; justify-content: center;
+}
+.step-body h4 { margin: 0 0 6px; font-size: 15.5px; color: var(--ink); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.step-body p { margin: 0 0 6px; font-size: 14px; color: var(--text-2); }
+.step-body p:last-child { margin-bottom: 0; }
+
+/* ── SVG Diagram Card ── */
+.diagram-box {
+  margin: 18px 0;
+  padding: 20px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  overflow-x: auto;
+}
+.diagram-box svg { display: block; width: 100%; height: auto; min-width: 680px; }
+.diagram-cap { margin-top: 10px; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+/* ── UI Mockup Preview ── */
+.mockup-window {
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  margin: 18px 0;
+}
+.mockup-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 11px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.traffic-lights { display: flex; gap: 7px; }
+.traffic-lights i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+.mockup-nav {
+  display: flex; gap: 4px; background: var(--sunken); padding: 3px; border-radius: 10px;
+}
+.mockup-nav span {
+  padding: 4px 11px; border-radius: 7px; font-size: 12px; color: var(--text-2);
+}
+.mockup-nav span.cur {
+  background: var(--surface); color: var(--ink); font-weight: 650; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.mockup-body { padding: 18px 20px; display: grid; gap: 14px; }
+.spk-row {
+  display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+  padding: 12px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line);
+}
+.spk-avatar {
+  display: flex; align-items: center; gap: 9px; font-weight: 650; color: var(--ink); font-size: 14px;
+}
+.spk-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.spk-clips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.clip-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 10px; border-radius: 999px;
+  background: var(--sunken); color: var(--text-1); font-size: 12px; font-family: var(--mono);
+  border: 1px solid var(--line);
+}
+.rename-mock {
+  display: flex; gap: 6px; align-items: center;
+}
+.rename-mock .input-box {
+  padding: 4px 10px; border-radius: 7px; border: 1px solid var(--brand-line);
+  background: var(--paper); font-size: 12.5px; color: var(--ink); min-width: 118px;
+}
+.rename-mock .btn-mock {
+  padding: 4px 11px; border-radius: 7px; background: var(--brand); color: #fff;
+  font-size: 12px; font-weight: 600;
+}
+
+/* ── Tabs for Output Sample ── */
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 10px; }
+.tab-btn {
+  border: 1px solid var(--line-strong); background: var(--paper); color: var(--text-2);
+  padding: 6px 14px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 550;
+  cursor: pointer; transition: all .15s;
+}
+.tab-btn.active { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+pre.sample-code {
+  margin: 0; padding: 16px 18px; border-radius: var(--r-md);
+  background: var(--paper); border: 1px solid var(--line);
+  font-size: 13px; line-height: 1.72; overflow-x: auto; color: var(--text-1);
+  white-space: pre-wrap;
+}
+
+/* ── Timeline / Phases ── */
+.phase-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 16px 0; }
+.phase-card {
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 18px; background: var(--paper);
+}
+.phase-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.phase-head strong { font-size: 15.5px; color: var(--ink); }
+.phase-card ul { margin: 8px 0 0; padding-left: 1.25em; font-size: 13.8px; color: var(--text-2); }
+.phase-card .deliver {
+  margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line-strong);
+  font-size: 12.5px; color: var(--ok); font-weight: 600;
+}
+
+/* ── Interactive Decisions ── */
+.decision-list { display: grid; gap: 14px; margin: 16px 0 20px; }
+.decision-card {
+  border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  padding: 18px 20px; background: var(--paper);
+}
+.decision-card h4 { margin: 0 0 6px; font-size: 15.5px; color: var(--ink); }
+.decision-card .desc { margin: 0 0 12px; font-size: 13.5px; color: var(--text-2); }
+.opt-group { display: grid; gap: 8px; }
+.opt-label {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--line);
+  cursor: pointer; font-size: 13.8px; transition: border-color .15s, background .15s;
+}
+.opt-label:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.opt-label input { margin-top: 3px; accent-color: var(--brand); }
+.opt-label b { color: var(--ink); }
+.decision-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  padding: 16px 18px; border-radius: var(--r-md);
+  background: var(--sunken); border: 1px solid var(--line);
+}
+.primary-btn {
+  border: 0; border-radius: 999px; padding: 9px 20px;
+  background: var(--brand); color: #fff; font: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; transition: opacity .15s;
+}
+.primary-btn:hover { opacity: .9; }
+.copy-hint { font-size: 13px; color: var(--muted); }
+.copy-hint.done { color: var(--ok); font-weight: 600; }
+
+.doc-foot {
+  margin-top: 26px; font-size: 12.5px; color: var(--muted);
+  display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+}
+
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; }
+  .toc { position: static; }
+  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-2, .grid-3, .phase-grid { grid-template-columns: 1fr; }
+  .spk-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .hero { padding: 28px 22px; }
+  main section { padding: 22px 18px; }
+  .kpi-strip { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="progress-bar" id="progressBar"></div>
+<div class="shell">
+
+  <!-- ═══ HERO ═══ -->
+  <header class="hero">
+    <div class="hero-kicker"><span class="dot"></span> 言壤 VOXTERRA · v2.0 架构与落地计划书</div>
+    <h1>16–20 小时离线录音本地转写、多说话人声纹分离与晨报闭环</h1>
+    <p class="lead">
+      在现有言壤（v1.2）内部以「物理隔离的离线批处理子引擎 + 本地声纹名录」扩展长音频能力：
+      睡前插 U 盘自动导入、通宵纯本地零 API 费用完成去空白 + 辨认「我 / 熟人 / A·B·C」+ 真实北京时间对齐，
+      次日早起 1 分钟命名生人、无缝合流 <code>zzm-daily-report</code> 昨日工作报告。
+    </p>
+    <div class="hero-meta">
+      <span>方案日期：2026-12-26</span>
+      <span>目标仓库：voxterra/Recorder (v1.2 → v2.0)</span>
+      <span>算力基线：Apple M4 Pro · 24 GB 统一内存</span>
+      <span>状态：待子民审阅拍板（未改业务代码）</span>
+    </div>
+  </header>
+
+  <!-- ═══ KPI STRIP ═══ -->
+  <div class="kpi-strip">
+    <div class="kpi-card accent">
+      <small>架构结论</small>
+      <strong>集成进言壤</strong>
+      <span class="sub">新增离线子进程引擎，与实时麦物理隔离</span>
+    </div>
+    <div class="kpi-card ok">
+      <small>API 与云端费用</small>
+      <strong>¥0 · 全本地</strong>
+      <span class="sub">MP4/MP3 与声纹零上传，全部在 M4 Pro 完成</span>
+    </div>
+    <div class="kpi-card">
+      <small>16–20h 录音预估耗时</small>
+      <strong>1.0 – 1.8 小时</strong>
+      <span class="sub">按 35% 有效说话率精算，通宵富余 5 小时以上</span>
+    </div>
+    <div class="kpi-card">
+      <small>现有底座复用度</small>
+      <strong>~70% 现成</strong>
+      <span class="sub">复用 MLX Whisper / VAD / 词库 / SwiftUI / 日报</span>
+    </div>
+  </div>
+
+  <div class="layout">
+    <!-- ═══ STICKY TOC ═══ -->
+    <aside class="toc">
+      <div class="toc-title">方案目录</div>
+      <nav id="tocNav">
+        <a href="#sec-verdict" class="active"><span class="num">01</span>核心判断与盲区排雷</a>
+        <a href="#sec-sayit"><span class="num">02</span>对标参考：say-it 真相</a>
+        <a href="#sec-arch"><span class="num">03</span>双引擎隔离架构蓝图</a>
+        <a href="#sec-pipeline"><span class="num">04</span>六步离线算法与算力精算</a>
+        <a href="#sec-time"><span class="num">05</span>真实北京时间防漂移设计</a>
+        <a href="#sec-ux"><span class="num">06</span>睡前插盘→早起命名体验</a>
+        <a href="#sec-output"><span class="num">07</span>双轨文档与早报无缝合流</a>
+        <a href="#sec-roadmap"><span class="num">08</span>模块目录与四阶段路线</a>
+        <a href="#sec-decisions"><span class="num">09</span>开工前请拍板的 5 个决策</a>
+      </nav>
+      <div class="toc-foot">
+        审阅完直接跳到 <b>09 拍板区</b>，勾选或一键复制默认结论回聊即可正式开工。
+      </div>
+    </aside>
+
+    <!-- ═══ MAIN CONTENT ═══ -->
+    <main>
+
+      <!-- ── 01 核心判断 ── -->
+      <section id="sec-verdict">
+        <span class="sec-eyebrow">01 · EXECUTIVE VERDICT</span>
+        <h2>能不能加进言壤？能，而且必须「同仓同库、进程隔离」</h2>
+        <div class="verdict-box">
+          <strong class="headline">结论：直接长在言壤里，成为言壤 v2.0 的「离线工坊 + 声纹名录」模块——不要另起炉灶做第二个 App。</strong>
+          原因很直接：你现在电脑里跑着的言壤（<code>v1.2</code>）已经拥有 <b>MLX Whisper Turbo</b>、<b>Silero VAD</b>、<b>专名纠错词库</b>、<b>Obsidian 北京时间写入链路</b> 和 <b>SwiftUI 桌面端</b>，且每天早上的 <code>zzm-daily-report</code> 已经原生直连言壤目录。合在一个产品里，词库、声纹、历史检索、晨报全部单一真相源，不再割裂。
+        </div>
+
+        <p><strong>先澄清一个口述细节：</strong>你刚才提到一句「云转文字」，紧接着明确希望「本地完成、不需要额外 API 付费」。本方案彻底按 <b>100% 本地离线、零 API 费用、零云端上传</b> 设计——你的 24GB M4 Pro 算力完全够用且富余。</p>
+
+        <h3>开工前先排掉 3 个最容易翻车的架构隐患</h3>
+        <div class="grid-3">
+          <div class="mini-card">
+            <h4>隐患 1：拖垮白天实时麦 <span class="badge brand">高危</span></h4>
+            <p>言壤实时引擎靠「音频不落盘 + 低驻留内存」保持 24h 稳定。如果把 20h MP4 解码与 MLX 批推理塞进同一进程，会争抢 Metal GPU 并导致内存暴涨。<strong>解法：离线批处理走独立按需子进程，跑完即退释放全部内存。</strong></p>
+          </div>
+          <div class="mini-card">
+            <h4>隐患 2：半夜 Mac 休眠中断 <span class="badge warn">必踩</span></h4>
+            <p>睡前插盘后电脑闲置 10 分钟进入系统休眠，批转写会暂停到天亮，早起看不到报告。<strong>解法：批处理进程自动持有 macOS <code>IOPMAssertion</code> 防系统空闲休眠（允许熄屏省电），跑完即刻释放。</strong></p>
+          </div>
+          <div class="mini-card">
+            <h4>隐患 3：U 盘文件时间戳漂移 <span class="badge warn">隐蔽</span></h4>
+            <p>FAT32/exFAT 录音笔的 <code>mtime</code> 往往是录音<b>结束时间</b>而非开始时间！若盲读 <code>mtime</code>，全天 16 小时每句话都会整体漂移错位。<strong>解法：四级真值推断 + 交叉验真 + 支持事后 0 秒无重算校准。</strong></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── 02 对标参考 say-it ── -->
+      <section id="sec-sayit">
+        <span class="sec-eyebrow">02 · BENCHMARK AUDIT</span>
+        <h2>开源参考项目 <code>henjicc/say-it</code>（「说吧！」）实查结论</h2>
+        <p>已直接拉取并审查了 <a href="https://github.com/henjicc/say-it" target="_blank" rel="noreferrer">henjicc/say-it</a>（<code>v2.2.12</code>，Rust + Tauri 2 + <code>sherpa-onnx</code>）的源码与依赖清单。它是一个优秀的语音输入与字幕工具，但在决定怎么借鉴前，必须看清两个硬事实：</p>
+
+        <div class="callout warn">
+          <div class="callout-title"><span class="badge brand">关键勘误</span> 两个不能照搬的硬边界</div>
+          <ul style="margin-bottom:0">
+            <li><strong>它目前没有多说话人分离与熟人声纹库：</strong>实查其 <code>src-tauri/src/providers/local_asr/</code> 与模型目录，它专注的是「单人快捷听写、LLM 口语润色、看屏助手、单人音视频字幕」，<strong>并不包含 Speaker Diarization（A/B/C 聚类）或联系人声纹记忆</strong>——这恰恰是你这次最核心的诉求，需要我们在言壤中独立补齐。</li>
+            <li><strong>开源协议红线（GPL-3.0 vs MIT）：</strong><code>say-it</code> 采用 <b>GPL-3.0-only</b> 强传染协议，而言壤采用 <b>MIT</b> 协议。<strong>严禁复制其一行业务代码</strong>；只吸收其优秀的架构范式，模型与底层库全部选用 <b>Apache-2.0 / MIT</b> 许可的开源组件（<code>sherpa-onnx</code>、达摩院 <code>3D-Speaker CAM++</code>、<code>pyannote-segmentation-3.0-onnx</code>、<code>mlx-whisper</code>）。</li>
+          </ul>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:18%">能力维度</th>
+                <th style="width:27%">henjicc/say-it 现状</th>
+                <th style="width:25%">言壤 v1.2 现状</th>
+                <th style="width:30%">言壤 v2.0 吸收与超越方案</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>长音频解码防 OOM</strong></td>
+                <td><span class="badge ok">值得学</span> <code>file.rs</code> 流式 10s 分块喂入 + 周期 flush</td>
+                <td>仅实时麦克风流，无离线文件入口</td>
+                <td>PyAV 流式按 30 分钟分窗解码（带 15s 重叠），峰值内存压在 <code>&lt; 4GB</code>，不写 GB 级临时 WAV</td>
+              </tr>
+              <tr>
+                <td><strong>离线中文 ASR</strong></td>
+                <td><code>sherpa-onnx</code> + SenseVoice / Qwen3-ASR / Fun-ASR-Nano</td>
+                <td><code>mlx-whisper-large-v3-turbo</code>（M4 Pro Metal 加速已就绪）</td>
+                <td>默认复用本机已有 <code>mlx-whisper-turbo</code>（零额外下载，支持专名 prompt），架构留出插件口未来可扩展 SenseVoice</td>
+              </tr>
+              <tr>
+                <td><strong>去空白 &amp; 噪音过滤</strong></td>
+                <td>离线 VAD 切句</td>
+                <td>Silero VAD + 能量门 + 幻觉过滤 <code>is_junk</code></td>
+                <td>两级前置过滤：Silero VAD 先裁掉 60~75% 空白静音，再用能量/信噪比滤除纯环境底噪</td>
+              </tr>
+              <tr>
+                <td><strong>多人分离 (A/B/C)</strong></td>
+                <td><span class="badge brand">缺失</span> 无说话人分离管线</td>
+                <td><span class="badge warn">单人</span> 仅有 ECAPA 机主二分类门控（非机主直接丢弃）</td>
+                <td><strong>核心新增：</strong><code>pyannote-segmentation-3-0-int8</code>（切插话）+ 达摩院 <code>CAM++</code>（中文声纹）+ 跨文件全局聚类</td>
+              </tr>
+              <tr>
+                <td><strong>熟人声纹长期记忆</strong></td>
+                <td><span class="badge brand">缺失</span> 无声纹库</td>
+                <td>仅单个 <code>speaker_profile.npy</code></td>
+                <td><strong>核心新增：</strong>SQLite 本地多样本声纹名录（我 + 熟人），听 3 秒切片改名即永久入库、跨天自动认出</td>
+              </tr>
+              <tr>
+                <td><strong>真实北京时间 &amp; 早报</strong></td>
+                <td>仅输出相对时间轴 SRT/VTT</td>
+                <td>实时墙上时钟写入 Obsidian，直连 <code>zzm-daily-report</code></td>
+                <td><strong>核心新增：</strong>四级真实北京时间推断 + 跨午夜自动拆日 + 双轨输出无缝融入次日早报</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ── 03 系统总架构 ── -->
+      <section id="sec-arch">
+        <span class="sec-eyebrow">03 · SYSTEM ARCHITECTURE</span>
+        <h2>双引擎物理隔离架构：白天实时不卡，夜里批跑满血</h2>
+        <p>整体拆为<strong>「常驻实时引擎」</strong>与<strong>「按需离线批处理 Worker」</strong>两条独立进程通道，共享同一套本地模型池、声纹名录与专名词库，通过文件系统原子 JSON 桥接给 SwiftUI 桌面端，零侵入现有 v1.2 运行链路。</p>
+
+        <div class="diagram-box">
+          <svg viewBox="0 0 920 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="言壤 v2.0 双引擎隔离架构图">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+                <path d="M 1 1 L 9 5 L 1 9 z" fill="currentColor" opacity="0.65"/>
+              </marker>
+            </defs>
+            <g color="var(--text-2)" font-family="-apple-system,PingFang SC,sans-serif">
+              <!-- Layer 1: Inputs -->
+              <rect x="14" y="18" width="188" height="118" rx="12" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.2"/>
+              <text x="30" y="42" font-size="11" font-weight="700" fill="var(--muted)">现有实时通道（零破坏）</text>
+              <text x="30" y="66" font-size="14" font-weight="700" fill="var(--ink)">贴身麦实时采集</text>
+              <text x="30" y="88" font-size="12" fill="var(--text-2)">DJI Mic / 桌面麦</text>
+              <text x="30" y="106" font-size="12" fill="var(--text-2)">音频即用即弃，绝不落盘</text>
+              <rect x="30" y="114" width="66" height="14" rx="7" fill="var(--ok-soft)"/>
+              <text x="41" y="124" font-size="10" font-weight="600" fill="var(--ok)">v1.2 原样保留</text>
+
+              <rect x="14" y="160" width="188" height="176" rx="12" fill="var(--brand-soft)" stroke="var(--brand-line)" stroke-width="1.5"/>
+              <text x="30" y="184" font-size="11" font-weight="700" fill="var(--brand-ink)">新增离线输入（睡前）</text>
+              <text x="30" y="208" font-size="14" font-weight="700" fill="var(--ink)">U 盘自动监听导入</text>
+              <text x="30" y="229" font-size="12" fill="var(--text-2)">• 识别绑定卷标自动扫描</text>
+              <text x="30" y="247" font-size="12" fill="var(--text-2)">• SHA-256 去重快拷入缓冲</text>
+              <text x="30" y="265" font-size="12" fill="var(--text-2)">• 1 分钟后提示拔盘充电</text>
+              <text x="30" y="287" font-size="12" fill="var(--text-2)">• 也支持手动拖入 MP4/MP3</text>
+              <text x="30" y="314" font-size="11.5" font-weight="600" fill="var(--brand-ink)">16–20h 长音频 → 本地 Inbox</text>
+
+              <!-- Layer 2: Engines -->
+              <rect x="248" y="18" width="218" height="118" rx="12" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.2"/>
+              <text x="264" y="42" font-size="11" font-weight="700" fill="var(--muted)">进程 A · 常驻 Headless</text>
+              <text x="264" y="66" font-size="14" font-weight="700" fill="var(--ink)">voicelog_menubar.py</text>
+              <text x="264" y="88" font-size="12" fill="var(--text-2)">VAD → 能量门 → 声纹门</text>
+              <text x="264" y="106" font-size="12" fill="var(--text-2)">→ mlx-whisper → 实时写盘</text>
+              <text x="264" y="124" font-size="11" fill="var(--muted)">状态桥：state.json</text>
+
+              <rect x="248" y="160" width="218" height="176" rx="12" fill="var(--surface)" stroke="var(--brand)" stroke-width="1.8"/>
+              <text x="264" y="184" font-size="11" font-weight="700" fill="var(--brand-ink)">进程 B · 按需批处理（跑完即退）</text>
+              <text x="264" y="208" font-size="14" font-weight="700" fill="var(--ink)">batch_worker.py</text>
+              <text x="264" y="229" font-size="12" fill="var(--text-2)">1. PyAV 30m 流式分窗解码</text>
+              <text x="264" y="247" font-size="12" fill="var(--text-2)">2. Silero VAD 去空白/噪音</text>
+              <text x="264" y="265" font-size="12" fill="var(--text-2)">3. Pyannote 切插话 + CAM++</text>
+              <text x="264" y="283" font-size="12" fill="var(--text-2)">4. 熟人优先 + 未知人聚类</text>
+              <text x="264" y="301" font-size="12" fill="var(--text-2)">5. MLX Whisper + 断点续跑</text>
+              <text x="264" y="321" font-size="11" font-weight="600" fill="var(--ok)">含 IOPMAssertion 防休眠锁</text>
+
+              <!-- Shared Assets Bar -->
+              <rect x="248" y="356" width="444" height="58" rx="12" fill="var(--sunken)" stroke="var(--line-strong)" stroke-width="1.2"/>
+              <text x="264" y="378" font-size="11.5" font-weight="700" fill="var(--ink)">共享本地资产层（单一真相源 · 零云端依赖）</text>
+              <text x="264" y="399" font-size="12" fill="var(--text-2)">声纹名录 voiceprints.db（我 + 熟人） · 专名词库 config.yaml · MLX &amp; ONNX 模型池</text>
+
+              <!-- Layer 3: Outputs -->
+              <rect x="512" y="18" width="180" height="118" rx="12" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.2"/>
+              <text x="528" y="42" font-size="11" font-weight="700" fill="var(--ok)">轨道 1 · 纯机主兼容</text>
+              <text x="528" y="66" font-size="13.5" font-weight="700" fill="var(--ink)">YYYY-MM-DD.md</text>
+              <text x="528" y="88" font-size="12" fill="var(--text-2)">仅含「我」的发言</text>
+              <text x="528" y="106" font-size="12" fill="var(--text-2)">实时/离线自动去重合并</text>
+              <text x="528" y="124" font-size="11" fill="var(--muted)">Obsidian 兼收并蓄/工作日志/</text>
+
+              <rect x="512" y="160" width="180" height="176" rx="12" fill="var(--surface)" stroke="var(--info)" stroke-width="1.4"/>
+              <text x="528" y="184" font-size="11" font-weight="700" fill="var(--info)">轨道 2 · 多人对话全录</text>
+              <text x="528" y="208" font-size="13.5" font-weight="700" fill="var(--ink)">YYYY-MM-DD-全天对话.md</text>
+              <text x="528" y="230" font-size="12" fill="var(--text-2)">• 秒级真实北京时间</text>
+              <text x="528" y="248" font-size="12" fill="var(--text-2)">• [我] / [老王] / [说话人 A]</text>
+              <text x="528" y="266" font-size="12" fill="var(--text-2)">• 按静默自动分对话块</text>
+              <text x="528" y="290" font-size="11.5" font-weight="600" fill="var(--purple)">+ .meta/session.json</text>
+              <text x="528" y="308" font-size="11.5" fill="var(--text-2)">含 3~6s 代表原声切片索引</text>
+              <text x="528" y="324" font-size="11" fill="var(--muted)">改名即原子刷新全部文档</text>
+
+              <!-- Layer 4: Morning Loop -->
+              <rect x="734" y="18" width="172" height="156" rx="12" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.4"/>
+              <text x="750" y="42" font-size="11" font-weight="700" fill="var(--brand-ink)">言壤 SwiftUI 桌面端</text>
+              <text x="750" y="66" font-size="13.5" font-weight="700" fill="var(--ink)">离线工坊 &amp; 声纹名录</text>
+              <text x="750" y="90" font-size="12" fill="var(--text-2)">• 听 3 秒切片一键改名</text>
+              <text x="750" y="109" font-size="12" fill="var(--text-2)">• 自动沉淀熟人声纹库</text>
+              <text x="750" y="128" font-size="12" fill="var(--text-2)">• 查看耗时/校准北京时间</text>
+              <text x="750" y="147" font-size="12" fill="var(--text-2)">• 按人物过滤/检索历史</text>
+
+              <rect x="734" y="196" width="172" height="140" rx="12" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.4"/>
+              <text x="750" y="220" font-size="11" font-weight="700" fill="var(--ok)">次日 08:00 自动闭环</text>
+              <text x="750" y="244" font-size="13.5" font-weight="700" fill="var(--ink)">zzm-daily-report</text>
+              <text x="750" y="267" font-size="12" fill="var(--text-2)">合流：言壤纯机主 + 对话</text>
+              <text x="750" y="285" font-size="12" fill="var(--text-2)">+ 柳比歇夫 + ORCA + WHOOP</text>
+              <text x="750" y="309" font-size="12" font-weight="700" fill="var(--ok)">→ 早起直接看昨日报告</text>
+
+              <!-- Arrows -->
+              <line x1="202" y1="77" x2="245" y2="77" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)"/>
+              <line x1="202" y1="248" x2="245" y2="248" stroke="var(--brand)" stroke-width="1.8" marker-end="url(#arr)"/>
+              <line x1="466" y1="77" x2="509" y2="77" stroke="currentColor" stroke-width="1.5" marker-end="url(#arr)"/>
+              <path d="M 466 210 L 490 210 L 490 98 L 509 98" fill="none" stroke="var(--ok)" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr)"/>
+              <line x1="466" y1="248" x2="509" y2="248" stroke="var(--info)" stroke-width="1.8" marker-end="url(#arr)"/>
+              <line x1="692" y1="90" x2="731" y2="90" stroke="currentColor" stroke-width="1.3" marker-end="url(#arr)"/>
+              <path d="M 692 224 L 714 224 L 714 126 L 731 126" fill="none" stroke="var(--brand)" stroke-width="1.4" marker-end="url(#arr)"/>
+              <path d="M 692 108 L 718 108 L 718 242 L 731 242" fill="none" stroke="var(--ok)" stroke-width="1.4" marker-end="url(#arr)"/>
+              <line x1="692" y1="274" x2="731" y2="274" stroke="var(--ok)" stroke-width="1.6" marker-end="url(#arr)"/>
+              <line x1="357" y1="336" x2="357" y2="354" stroke="currentColor" stroke-width="1.3" marker-end="url(#arr)"/>
+              <line x1="600" y1="356" x2="600" y2="338" stroke="currentColor" stroke-width="1.3" marker-end="url(#arr)"/>
+            </g>
+          </svg>
+          <div class="diagram-cap">图 1 · 言壤 v2.0 物理隔离双引擎架构：实时麦与夜间离线 Worker 互不干扰，共用本地声纹库与词库，双轨输出直达晨间工作报告</div>
+        </div>
+      </section>
+
+      <!-- ── 04 六步核心算法管线与算力精算 ── -->
+      <section id="sec-pipeline">
+        <span class="sec-eyebrow">04 · OFFLINE PIPELINE &amp; PERFORMANCE</span>
+        <h2>六步核心算法管线：怎么稳稳吃下 16–20 小时杂音长音频</h2>
+        <p>长录音最忌讳「整段读入内存」和「先转文字再硬贴声纹」。下面这套管线专门针对<strong>全天随身录音（含大段沉默、环境噪音、路人经过、多人插话交谈）</strong>做了针对性优化：</p>
+
+        <div class="step-list">
+          <div class="step-item">
+            <div class="step-num">S1</div>
+            <div class="step-body">
+              <h4>流式分窗解码 <span class="badge neutral">PyAV / FFmpeg</span> <span class="badge ok">峰值内存 &lt; 4GB</span></h4>
+              <p>直接流式读取 MP4 / MP3 / M4A / WAV / FLAC 音轨并重采样为 16kHz 单声道 float32，按 <b>30 分钟分窗（前后 15 秒重叠防跨窗截断句）</b> 逐窗送入后续流水线，绝不把 20 小时音频一次性解压成 4.6GB 裸 WAV。</p>
+            </div>
+          </div>
+
+          <div class="step-item">
+            <div class="step-num">S2</div>
+            <div class="step-body">
+              <h4>空白片段 &amp; 纯环境噪音前置切除 <span class="badge neutral">Silero VAD + 能量过滤</span></h4>
+              <p>全天 16–20 小时随身录音里，通常 <b>60%–75% 都是静音、走路风噪、空调底噪或车流声</b>。Silero VAD + 动态底噪阈值在 2–4 分钟内先切掉全部空白与纯噪音，只把真正有人声的区间（通常约 5–7 小时）交给后面重模型——算力立省三分之二。</p>
+            </div>
+          </div>
+
+          <div class="step-item">
+            <div class="step-num">S3</div>
+            <div class="step-body">
+              <h4>说话人切换与插话边界切分 <span class="badge info">pyannote-segmentation-3-0-int8</span></h4>
+              <p>只用传统 VAD 切句的最大痛点是「你和朋友你一句我一句快速接话时，中间没有 700ms 静音，两个人会被合成同一句导致声纹混叠」。引入 <code>sherpa-onnx</code> 封装的 Pyannote 3.0 分割模型（Apache-2.0、ONNX int8、无需 HuggingFace Token），专门在发言人切换处精准切刀，并标记重叠说话片段。</p>
+            </div>
+          </div>
+
+          <div class="step-item">
+            <div class="step-num">S4</div>
+            <div class="step-body">
+              <h4>达摩院 CAM++ 中文声纹提取 → 熟人优先锁定 → 生人全局聚类 <span class="badge brand">核心算法</span></h4>
+              <p><strong>模型升级：</strong>采用达摩院 <code>3dspeaker_speech_campplus_sv_zh_en_16k.onnx</code>（约 28MB，Apache-2.0），专为中文与中英混说优化，在环境噪音下的说话人区分度远高于旧版纯英文训练的 ECAPA-TDNN。</p>
+              <p><strong>三段匹配策略：</strong>① <b>已知人优先</b>：先与本地声纹库（<code>我</code> + 所有已备注熟人，每人保留多条不同场景质心样本）算余弦相似度，满足高置信阈值（默认 <code>≥ 0.58</code>）且领先第二名 <code>≥ 0.08</code> Margin 即直接锁定真名；② <b>未知人跨文件全局聚类</b>：对当天未命中熟人的全部语音段执行凝聚层次聚类（AHC），自动合并同一人跨上午/下午的发言，按当天总发言时长降序编号为 <code>说话人 A</code>、<code>说话人 B</code>、<code>说话人 C</code>……；③ <b>碎簇降噪</b>：累计发言 <code>&lt; 15 秒</code> 的路人/背景电视声自动归入 <code>[环境人声]</code> 折叠，防止出现一堆无意义标签。</p>
+            </div>
+          </div>
+
+          <div class="step-item">
+            <div class="step-num">S5</div>
+            <div class="step-body">
+              <h4>MLX Whisper GPU 批转写 + 词库纠错 + 分片断点续跑 <span class="badge ok">复用现有模型</span></h4>
+              <p>对已标注好归属的语音段批量送入你本机已下载的 <code>whisper-large-v3-turbo</code>（可选切换 <code>large-v3</code> 全精度），自动注入言壤现有的 <code>initial_prompt</code>、专名 <code>replace</code> 纠错表与 <code>is_junk</code> 幻觉水印过滤。<strong>每跑完 10 分钟音频立即原子写入 SQLite Checkpoint</strong>，即使半夜重启，下次从断点直接续跑，零返工。</p>
+            </div>
+          </div>
+
+          <div class="step-item">
+            <div class="step-num">S6</div>
+            <div class="step-body">
+              <h4>代表切片自动优选（为早起 1 分钟命名做准备） <span class="badge purple">体验关键</span></h4>
+              <p>对每个 <code>说话人 A/B/C</code>，算法自动挑选 <b>3 段最清晰、3–6 秒、无重叠说话、离该簇声纹质心最近</b> 的原声切片单独保存（仅几百 KB）。早起你点一下试听 2 秒就能认出是谁，根本不用翻 16 小时原始大文件。</p>
+            </div>
+          </div>
+        </div>
+
+        <h3>本机 Apple M4 Pro（24 GB）通宵算力精算</h3>
+        <div class="diagram-box">
+          <svg viewBox="0 0 860 220" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="M4 Pro 处理 20 小时录音各阶段耗时预算">
+            <g font-family="-apple-system,PingFang SC,sans-serif">
+              <text x="12" y="22" font-size="13" font-weight="700" fill="var(--ink)">场景假设：全天 20 小时 MP4/MP3 原始录音 → 去除空白后约 7 小时有效说话（35% 说话率）</text>
+
+              <!-- Row 1 -->
+              <text x="12" y="60" font-size="12.5" font-weight="600" fill="var(--text-1)">1. 流式解码 + Silero VAD 去空白</text>
+              <rect x="240" y="45" width="500" height="22" rx="6" fill="var(--sunken)"/>
+              <rect x="240" y="45" width="24" height="22" rx="6" fill="var(--ok)"/>
+              <text x="752" y="60" font-size="12.5" font-family="ui-monospace,Menlo,monospace" fill="var(--text-2)">~3 分钟</text>
+
+              <!-- Row 2 -->
+              <text x="12" y="98" font-size="12.5" font-weight="600" fill="var(--text-1)">2. Pyannote 切分 + CAM++ 声纹聚类</text>
+              <rect x="240" y="83" width="500" height="22" rx="6" fill="var(--sunken)"/>
+              <rect x="240" y="83" width="235" height="22" rx="6" fill="var(--info)"/>
+              <text x="752" y="98" font-size="12.5" font-family="ui-monospace,Menlo,monospace" fill="var(--text-2)">35–50 分钟</text>
+
+              <!-- Row 3 -->
+              <text x="12" y="136" font-size="12.5" font-weight="600" fill="var(--text-1)">3. MLX Whisper Turbo 批转写 (GPU)</text>
+              <rect x="240" y="121" width="500" height="22" rx="6" fill="var(--sunken)"/>
+              <rect x="240" y="121" width="185" height="22" rx="6" fill="var(--brand)"/>
+              <text x="752" y="136" font-size="12.5" font-family="ui-monospace,Menlo,monospace" fill="var(--text-2)">28–40 分钟</text>
+
+              <!-- Row 4 -->
+              <text x="12" y="174" font-size="12.5" font-weight="600" fill="var(--text-1)">4. 纠错 / 去重 / 北京时间对齐落盘</text>
+              <rect x="240" y="159" width="500" height="22" rx="6" fill="var(--sunken)"/>
+              <rect x="240" y="159" width="8" height="22" rx="4" fill="var(--purple)"/>
+              <text x="752" y="174" font-size="12.5" font-family="ui-monospace,Menlo,monospace" fill="var(--text-2)">&lt; 15 秒</text>
+
+              <!-- Summary line -->
+              <line x1="12" y1="194" x2="848" y2="194" stroke="var(--line-strong)" stroke-dasharray="3 3"/>
+              <text x="12" y="213" font-size="12.5" font-weight="700" fill="var(--brand-ink)">合计：约 1.1 – 1.6 小时全部跑完（即使极端情况 20h 全程不停嘴，也仅约 3.5 小时，远在早起前完成）</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <!-- ── 05 真实北京时间防漂移设计 ── -->
+      <section id="sec-time">
+        <span class="sec-eyebrow">05 · BEIJING WALL-CLOCK &amp; OVERLAP FUSION</span>
+        <h2>真实北京时间防漂移 + 白天实时言壤 × 夜间离线 MP3 重叠融合方案</h2>
+        <p>白天常驻的实时言壤与夜间导入的 16–20 小时 MP3 存在必然重叠。本方案把「重叠」从麻烦转化为系统最大优势：<strong>用白天 NTP 精确的实时日志反向锁死录音笔绝对北京时间，再在重叠区执行不丢他人、不丢机主、不双份重复的智能合并</strong>。</p>
+
+        <div class="verdict-box">
+          <strong class="headline">核心解法：实时锚点 1D-RANSAC 时钟锁定 + 三区单文件幂等融合（已落地于 <code>align_merge.py</code> &amp; <code>writer.py</code>）</strong>
+          只要你白天在电脑前说过 ≥3 句重叠的话，即便录音笔时钟错偏 8 小时、晶振慢几分钟、甚至断电重置成 2020 年，系统都能以白天实时言壤的 NTP 时间为真值，自动算出偏移量并反向修正全天每一句话（含所有他人发言）的北京时间。
+        </div>
+
+        <div class="grid-3">
+          <div class="mini-card">
+            <h4>① 实时锚点反向锁表 <span class="badge brand">P0 最高优</span></h4>
+            <p>提取离线 <code>[我]</code> 长句与白天实时日志做文本指纹配对，每对投票推算文件起始时刻，经 <b>1D-RANSAC</b> 剔除误配后锁定精准偏移量（跨度 ≥1h 且 ≥5 点还自动补偿晶振漂移）；当天未开电脑则无缝回落四级元数据。</p>
+          </div>
+          <div class="mini-card">
+            <h4>② 重叠区三轨防丢融合 <span class="badge ok">已验证</span></h4>
+            <p><b>他人发言</b> 100% 保留插回时间轴（实时麦已过滤他人，无重复）；<b>机主重叠</b> 在 <code>±90s</code> 窗内支持 1:1 / 1:N / N:1 对齐合并为单条（保留秒级时间与更完整文本）；<b>未命中实时句</b>与<b>实时麦漏录离线句</b>双边 100% 保留。</p>
+          </div>
+          <div class="mini-card">
+            <h4>③ 单文件幂等真相源 <span class="badge info">D3 落盘</span></h4>
+            <p>全部统一写入 <code>工作日志/YYYY-MM-DD.md</code>（<code>- **HH:MM:SS** [说话人] 内容</code>），合并前留不可变 <code>.live-backup.md</code>，结构化真相存 <code>.meta/YYYY-MM-DD.session.json</code>，重跑不重复、改名毫秒回写、新追加实时行自动吸收。</p>
+          </div>
+        </div>
+
+        <h3>无实时锚点时的四级元数据真值兜底（P1 → P4）</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:12%">优先级</th>
+                <th style="width:24%">时间来源</th>
+                <th style="width:38%">解析与验真规则</th>
+                <th style="width:26%">可信度 / 处理策略</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge ok">P1 最高</span></td>
+                <td><strong>文件名内嵌时间</strong></td>
+                <td>自动匹配常见设备规则（如 <code>DJI_01_20261225_083015.MP3</code>、<code>REC_2026-12-25_08-30-15.mp4</code>、讯飞/索尼/Plaud 规则），支持用户按设备自定义正则与时区标记</td>
+                <td>直接采信，并与文件时长交叉核对</td>
+              </tr>
+              <tr>
+                <td><span class="badge info">P2 很准</span></td>
+                <td><strong>媒体容器元数据</strong></td>
+                <td>通过 <code>ffprobe</code> 读取 MP4/MOV 的 <code>creation_time</code> 或 MP3 的 ID3 <code>TDRC/TDAT</code>。规范容器为 UTC，自动换算为 <code>Asia/Shanghai (UTC+8)</code></td>
+                <td>核对是否已带时区偏移，避免重复 +8 小时</td>
+              </tr>
+              <tr>
+                <td><span class="badge warn">P3 兜底</span></td>
+                <td><strong>文件系统时间反推</strong></td>
+                <td>比较 <code>birthtime</code> 与 <code>mtime - audio_duration</code>：若两者吻合（误差 &lt; 60 秒）说明 <code>mtime</code> 是结束时间，精确反推出开始时间；仅 <code>mtime</code> 可用时默认用 <code>mtime - duration</code></td>
+                <td>在 UI 任务卡标注「由结束时间反推」，提醒核对</td>
+              </tr>
+              <tr>
+                <td><span class="badge brand">P4 保险</span></td>
+                <td><strong>异常预警 + 0 秒校准</strong></td>
+                <td>若检测到年份异常（如录音笔断电重置成 2020 年）、未来时间或多文件时间区间重叠，自动高亮标红；用户可随时修改某文件的真实起始北京时刻，系统<strong>直接改写全部时间戳并重排归属日，0 秒完成、绝不重跑识别</strong></td>
+                <td>彻底杜绝「跑完 2 小时发现时间错 8 小时要重跑」</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>跨午夜自动拆日：</strong>若一段录音从 <code>2026-12-25 22:10:00</code> 连续录到 <code>2026-12-26 01:15:00</code>，系统按每句话真实的北京时间自动把 00:00 前归入 <code>2026-12-25</code>，00:00 后归入 <code>2026-12-26</code>，不会把两天话混成一团。</p>
+      </section>
+
+      <!-- ── 06 睡前插盘 → 早起命名体验 ── -->
+      <section id="sec-ux">
+        <span class="sec-eyebrow">06 · DAILY RITUAL &amp; UI WIREFRAME</span>
+        <h2>极致顺手的日常仪式：睡前 30 秒插盘，早起 1 分钟命名</h2>
+        <div class="grid-3">
+          <div class="mini-card">
+            <h4>🌙 23:00 · 睡前插 U 盘</h4>
+            <p>把录音笔/U 盘插上 Mac → 言壤监听到绑定卷标，自动扫描新增 MP4/MP3 并校验北京时间 → 高速拷贝到本地 Inbox → 弹窗通知「<strong>已安全导入 17.4 小时，可拔盘充电</strong>」，随即自动开跑。</p>
+          </div>
+          <div class="mini-card">
+            <h4>⚡ 23:02 – 00:35 · 通宵自跑</h4>
+            <p>独立 Worker 进程自动持防休眠锁（屏幕正常熄灭省电），跑完 16–20h 录音后写出双轨 Markdown + 代表声纹切片 + 索引，立即释放防休眠锁让 Mac 恢复休眠。</p>
+          </div>
+          <div class="mini-card">
+            <h4>☀️ 08:00 · 早起看报告 + 认熟人</h4>
+            <p>早起打开电脑，昨日工作报告已就绪；顺手点开言壤「离线工坊」，给昨天新出现的 <code>说话人 A</code> 听 2 秒原声填上名字（如「老王」），全文瞬间改名 + 声纹永久入库。</p>
+          </div>
+        </div>
+
+        <h3>言壤 SwiftUI 新增界面预览（「离线工坊」说话人命名工作台）</h3>
+        <div class="mockup-window">
+          <div class="mockup-bar">
+            <div class="traffic-lights">
+              <i style="background:#FF5F56"></i><i style="background:#FFBD2E"></i><i style="background:#27C93F"></i>
+            </div>
+            <div class="mockup-nav">
+              <span>首页</span>
+              <span>历史</span>
+              <span class="cur">离线工坊</span>
+              <span>声纹名录</span>
+              <span>设置</span>
+            </div>
+            <span class="badge ok">● 昨夜任务已完成 · 1h 24m</span>
+          </div>
+          <div class="mockup-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 14px;border-radius:10px;background:var(--sunken);font-size:13px">
+              <div><strong>2026-12-25 全天录音</strong> · 3 个文件（原始 17h 24m → 有效人声 6h 12m，已自动剔除 11h 12m 空白/噪音）</div>
+              <div class="mono" style="color:var(--ok);font-size:12px">北京时间 07:38:12 → 00:14:05 ✓</div>
+            </div>
+
+            <div class="spk-row">
+              <div class="spk-avatar"><span class="spk-dot" style="background:var(--brand)"></span> 我（子民）</div>
+              <div class="spk-clips">
+                <span class="badge brand">机主自动锁定</span>
+                <span style="font-size:12.5px;color:var(--text-2)">482 句 · 2h 46m · 平均相似度 0.81</span>
+              </div>
+              <span class="badge ok">已同步主日志</span>
+            </div>
+
+            <div class="spk-row">
+              <div class="spk-avatar"><span class="spk-dot" style="background:var(--info)"></span> 张三</div>
+              <div class="spk-clips">
+                <span class="badge info">熟人库自动命中</span>
+                <span style="font-size:12.5px;color:var(--text-2)">94 句 · 42m · 相似度 0.74 · 声纹已增量巩固</span>
+              </div>
+              <span class="badge neutral">查看 3 段对话</span>
+            </div>
+
+            <div class="spk-row" style="border-color:var(--brand-line)">
+              <div class="spk-avatar"><span class="spk-dot" style="background:var(--warn)"></span> 说话人 A</div>
+              <div class="spk-clips">
+                <span class="clip-pill">▶ 14:18:04 (4.2s)</span>
+                <span class="clip-pill">▶ 14:26:51 (5.1s)</span>
+                <span class="clip-pill">▶ 16:05:19 (3.8s)</span>
+                <span style="font-size:12px;color:var(--muted)">118 句 · 49m</span>
+              </div>
+              <div class="rename-mock">
+                <span class="input-box">输入备注名，如：老王</span>
+                <span class="btn-mock">命名并记住声纹</span>
+              </div>
+            </div>
+
+            <div class="spk-row">
+              <div class="spk-avatar"><span class="spk-dot" style="background:var(--muted)"></span> 说话人 B</div>
+              <div class="spk-clips">
+                <span class="clip-pill">▶ 19:42:10 (3.5s)</span>
+                <span style="font-size:12px;color:var(--muted)">14 句 · 2m（可能是店员/偶发路人）</span>
+              </div>
+              <div class="rename-mock">
+                <span class="clip-pill" style="cursor:pointer">标为路人隐藏</span>
+                <span class="clip-pill" style="cursor:pointer">合并给他人</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── 07 输出格式与早报融合 ── -->
+      <section id="sec-output">
+        <span class="sec-eyebrow">07 · OUTPUT SCHEMA &amp; MORNING REPORT</span>
+        <h2>双轨落盘 + 无缝打通 <code>zzm-daily-report</code> 昨日工作报告</h2>
+        <p>现有 <code>zzm-daily-report/scripts/daily_report.py</code> 通过正则 <code>^- \*\*(\d{1,2}):(\d{2})\*\*\s*(.*)$</code> 读取 <code>兼收并蓄/工作日志/YYYY-MM-DD.md</code>。为保证 <strong>100% 向后兼容不破坏个人纯语料，同时释放多人对话价值</strong>，采用双轨输出（点击下方标签切换真实样张）：</p>
+
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="t-self">轨道 1：纯机主工作日志（兼容现有）</button>
+          <button class="tab-btn" data-tab="t-full">轨道 2：全天多人对话全录（新增）</button>
+          <button class="tab-btn" data-tab="t-report">次日 08:00 早报融合效果</button>
+        </div>
+
+        <div class="tab-panel active" id="t-self">
+<pre class="sample-code"># 2026-12-25 语音日志
+&lt;!-- 路径：/Volumes/GuangTou/50-资源/Obsidian三库系统/兼收并蓄/工作日志/2026-12-25.md --&gt;
+&lt;!-- 仅收录「我」说的话；实时麦与夜间录音笔按 ±60s 时间窗 + 文本相似度自动去重 --&gt;
+
+- **08:12** 今天上午先把言壤离线版的需求理清楚，重点是 16 小时录音不能卡死。
+- **14:15** 这个方案的本质还是得把批处理和实时流拆开，不然金属显卡一抢占就崩。
+- **14:18** 行，那我们把声纹名录做成 SQLite，下次老王一来就能直接认出来。
+- **21:40** 复盘一下今天跟老王聊的两个切入点，第一个其实可以直接做成下周视频选题。</pre>
+        </div>
+
+        <div class="tab-panel" id="t-full">
+<pre class="sample-code"># 2026-12-25 全天对话全录（北京时间）
+&lt;!-- 路径：/Volumes/GuangTou/50-资源/Obsidian三库系统/兼收并蓄/工作日志/对话全录/2026-12-25-全天对话.md --&gt;
+&lt;!-- 来源：REC_20261225_073812.mp3 等 3 个文件（原始 17h24m → 有效 6h12m） --&gt;
+
+## 14:15–14:48 · 与 老王、说话人 B 对话（33 分钟 · 68 句）
+- **14:15:08** `[我]` 这个方案的本质还是得把批处理和实时流拆开，不然金属显卡一抢占就崩。
+- **14:15:19** `[老王]` 对，而且最好睡前插 U 盘拷完就能拔走充电，别挂着跑一整晚。
+- **14:15:34** `[说话人 B]` 我觉得早起听 3 秒片段直接点名改掉「说话人 A」这个交互最顺。
+- **14:18:02** `[我]` 行，那我们把声纹名录做成 SQLite，下次老王一来就能直接认出来。
+
+&gt; 注：当你在言壤中将 `说话人 B` 备注为「李四」后，本文件内全部 `[说话人 B]` 自动原子替换为 `[李四]`。</pre>
+        </div>
+
+        <div class="tab-panel" id="t-report">
+<pre class="sample-code">【次日 08:00 zzm-daily-report 自动合流机制】
+
+1. 数据采集升级（daily_report.py 增量扩展，原日志只读不动）：
+   • 继续读取「工作日志/YYYY-MM-DD.md」作为机主口述实录主源（与闪电说双源互证）
+   • 新增读取「工作日志/对话全录/YYYY-MM-DD-全天对话.md」统计：
+     - 昨日有效对话对象与时长分布（如：与老王 49m、与张三 42m）
+     - 自动提取多人交谈中的关键决策、共识、待办承诺，合入昨日工作报告的「口述核心脉络」与「待闭环事项」
+   • 依然严格执行隐私硬拦截（具体收支金额、长数字串、密钥绝不进入实录与报告）
+
+2. 触发时机：
+   • 每天太平洋时间 16:00（北京时间 08:00 / 夏令时 07:00）自动触发时，昨夜 00:35 跑完的转写早已落盘就绪
+   • 也可在言壤离线工坊右上角提供一键「立即生成昨日报告」，不等 08:00 也能提前看</pre>
+        </div>
+      </section>
+
+      <!-- ── 08 模块规划与四阶段路线 ── -->
+      <section id="sec-roadmap">
+        <span class="sec-eyebrow">08 · MODULE DESIGN &amp; DELIVERY ROADMAP</span>
+        <h2>代码落地蓝图与四阶段渐进交付（严守 GEB 与单文件上限）</h2>
+        <p>所有新增代码严格归口在清晰的新领域模块内，不把 <code>voicelog_menubar.py</code>（已 1673 行）继续塞胖；每个新模块严控职责单一、同步维护 L1/L2/L3 GEB 文档，并为关键边界锻造自动化单元测试门禁。</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:32%">新增 / 调整路径</th>
+                <th style="width:14%">改动性质</th>
+                <th style="width:54%">单一职责与技术要点</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>voicelog/diarize/media_time.py</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>四级北京时间真值解析（文件名正则 / FFprobe 元数据 / birthtime 与 mtime-duration 交叉验真 / 手动偏移校准与跨午夜拆日）</td>
+              </tr>
+              <tr>
+                <td><code>voicelog/diarize/voiceprint_db.py</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>SQLite 本地声纹名录：机主与联系人 CRUD、多样本质心计算、高置信 + Margin 匹配裁决、兼容导入旧 <code>speaker_profile.npy</code></td>
+              </tr>
+              <tr>
+                <td><code>voicelog/diarize/pipeline.py</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>PyAV 流式分窗 → Silero VAD → sherpa-onnx (Pyannote 3.0 + CAM++) → 熟人优先 + AHC 聚类 → MLX Whisper 批转写 + SQLite 断点续跑 + 黄金切片提取</td>
+              </tr>
+              <tr>
+                <td><code>voicelog/diarize/writer.py</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>双轨 Markdown 落盘、实时/离线去重合并、说话人改名/合并/标路人后的全文原子回写引擎</td>
+              </tr>
+              <tr>
+                <td><code>voicelog/batch_worker.py</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>独立批处理 CLI 与子进程入口；持有 macOS <code>IOPMAssertion</code> 防休眠；写 <code>batch_state.json</code> 进度桥，与实时 <code>state.json</code> 零耦合</td>
+              </tr>
+              <tr>
+                <td><code>mac/Sources/YanRang/DiskWatcher.swift</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>监听 <code>NSWorkspace.didMountNotification</code>，识别绑定 U 盘卷标、快哈希去重拷贝进本地缓冲、发系统通知提醒安全拔盘</td>
+              </tr>
+              <tr>
+                <td><code>mac/Sources/YanRang/WorkshopView.swift</code><br><code>ContactsVoiceView.swift</code></td>
+                <td><span class="badge ok">新增</span></td>
+                <td>离线工坊（拖拽/U 盘队列、进度条、时间校准、3 秒切片试听命名）与声纹名录管理页，完全沿用 <code>Theme.swift</code> 令牌</td>
+              </tr>
+              <tr>
+                <td><code>tests/test_diarize_*.py</code></td>
+                <td><span class="badge info">门禁</span></td>
+                <td>单元测试钉死：四级时间推断与跨午夜拆日、熟人匹配与 Margin 边界、全文原子改名回写、断点续跑幂等性</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="phase-grid">
+          <div class="phase-card">
+            <div class="phase-head">
+              <strong>Phase 1 · 离线引擎跑通真录音</strong>
+              <span class="badge brand">最优先</span>
+            </div>
+            <ul>
+              <li>搭建 <code>voicelog/diarize/</code> 与 <code>batch_worker.py</code></li>
+              <li>接入 <code>sherpa-onnx</code>（Pyannote 3.0 + CAM++）+ 本机 MLX Whisper</li>
+              <li>跑通四级北京时间推断、断点续跑与双轨 Markdown 输出</li>
+            </ul>
+            <div class="deliver">✓ 验收标准：拿你真实录音跑一遍，核验速度、空白剔除、A/B/C 分离准度与秒级北京时间。</div>
+          </div>
+
+          <div class="phase-card">
+            <div class="phase-head">
+              <strong>Phase 2 · 熟人声纹库与秒级回写</strong>
+              <span class="badge info">核心差异化</span>
+            </div>
+            <ul>
+              <li>落地 <code>voiceprint_db.py</code>（支持多人多样本与增量进化）</li>
+              <li>实现黄金 3–6 秒试听切片自动优选</li>
+              <li>实现「改名 / 合并 / 标路人」全文原子回写 + 实时/离线去重</li>
+            </ul>
+            <div class="deliver">✓ 验收标准：第一天备注「老王」，第二天再次与老王对话时自动直出 <code>[老王]</code>。</div>
+          </div>
+
+          <div class="phase-card">
+            <div class="phase-head">
+              <strong>Phase 3 · SwiftUI 界面 + U 盘自动导入</strong>
+              <span class="badge purple">日常仪式</span>
+            </div>
+            <ul>
+              <li>新增 <code>DiskWatcher.swift</code> 监听绑定录音 U 盘即插即导</li>
+              <li>新增 <code>WorkshopView</code> 与 <code>ContactsVoiceView</code> 桌面端界面</li>
+              <li>接入 <code>IOPMAssertion</code> 防休眠 + 拷贝完可拔盘系统通知</li>
+            </ul>
+            <div class="deliver">✓ 验收标准：睡前插 U 盘 1 分钟拔走，次日早起打开言壤直接试听改名。</div>
+          </div>
+
+          <div class="phase-card">
+            <div class="phase-head">
+              <strong>Phase 4 · 早报合流 &amp; v2.0 打包</strong>
+              <span class="badge ok">完整闭环</span>
+            </div>
+            <ul>
+              <li>扩展 <code>zzm-daily-report</code> 兼容吸纳「全天对话全录」关键协作摘要</li>
+              <li>可选：把白天实时引擎的声纹门同步升级为 CAM++，统一模型</li>
+              <li>更新 PyInstaller 打包、签名公证与 GEB 全套文档，发布言壤 v2.0</li>
+            </ul>
+            <div class="deliver">✓ 验收标准：早起 08:00 浏览器直接看到融合昨天全部独白 + 对话的昨日工作报告。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── 09 开工前请拍板的 5 个决策 ── -->
+      <section id="sec-decisions">
+        <span class="sec-eyebrow">09 · DECISIONS BEFORE CODING</span>
+        <h2>开工前请子民确认这 5 件事（均已预选推荐项）</h2>
+        <p>确认无误后直接回我「按默认方案开工」，或点选你偏好的选项后点击下方按钮复制给我：</p>
+
+        <div class="decision-list" id="decisionList">
+          <div class="decision-card" data-key="D1 录音设备与样本">
+            <h4>D1 · 你用来录 16–20 小时音频的是什么设备？</h4>
+            <p class="desc">不同录音笔的文件名格式和 MP4/MP3 元数据差异很大，提前拿到型号或 1 个真实小文件样例能把北京时间解析一次做准。</p>
+            <div class="opt-group">
+              <label class="opt-label"><input type="radio" name="d1" value="开工前提供 1 个真实录音文件样本/型号，按真机定制时间戳解析（推荐）" checked><span><b>提供 1 个真实样本或型号</b>（推荐）：Phase 1 开工前直接用真机文件实测元数据与文件名规律</span></label>
+              <label class="opt-label"><input type="radio" name="d1" value="先按通用四级规则（DJI/常见录音笔/ffprobe/mtime反推）实现，后续再微调"><span><b>先做通用四级规则</b>：覆盖 DJI / 常见录音笔 / ffprobe / mtime 反推，后续遇到特殊设备再补正则</span></label>
+            </div>
+          </div>
+
+          <div class="decision-card" data-key="D2 声纹与说话人分离引擎">
+            <h4>D2 · 多说话人分离与中文声纹引擎选型</h4>
+            <p class="desc">决定中文多人交谈、插话和环境噪音下辨认「我 / 熟人 / A·B·C」的上限。</p>
+            <div class="opt-group">
+              <label class="opt-label"><input type="radio" name="d2" value="sherpa-onnx（Pyannote 3.0 分割 + 达摩院 CAM++ 中文声纹，Apache-2.0，约 45MB）（推荐）" checked><span><b>sherpa-onnx：Pyannote 3.0 + 达摩院 CAM++</b>（推荐）：中文辨识度顶尖、抗插话、纯离线免 HF Token、与 MIT 协议零冲突</span></label>
+              <label class="opt-label"><input type="radio" name="d2" value="暂仅复用现有 SpeechBrain ECAPA + Silero VAD，不引入新模型"><span><b>仅用现有 ECAPA + Silero VAD</b>：零新增模型体积，但双人快速插话易混声、中文区分度弱一档</span></label>
+            </div>
+          </div>
+
+          <div class="decision-card" data-key="D3 Markdown 输出双轨策略">
+            <h4>D3 · 转写结果如何写入你的 Obsidian 工作日志？</h4>
+            <p class="desc">兼顾个人纯语料干净度与多人交谈完整留档。</p>
+            <div class="opt-group">
+              <label class="opt-label"><input type="radio" name="d3" value="双轨输出：工作日志/YYYY-MM-DD.md 保持纯机主，新增 对话全录/YYYY-MM-DD-全天对话.md（推荐）" checked><span><b>双轨分离输出</b>（推荐）：<code>工作日志/YYYY-MM-DD.md</code> 只留「我」的话（100% 兼容旧体系与数字分身纯语料），另建 <code>对话全录/</code> 完整存「我 + 熟人 + A/B/C」</span></label>
+              <label class="opt-label"><input type="radio" name="d3" value="单文件合并：全部写进 工作日志/YYYY-MM-DD.md，每行加 [我]/[老王]/[说话人 A] 标签"><span><b>单文件合并输出</b>：所有人的话全部按时间顺序写进同一份 <code>YYYY-MM-DD.md</code></span></label>
+            </div>
+          </div>
+
+          <div class="decision-card" data-key="D4 原始大音频保留策略">
+            <h4>D4 · 每天 16–20 小时原始大音频跑完后怎么处理？</h4>
+            <p class="desc">每天约 0.5–2 GB，一年会占几百 GB；但需要给次日试听未知说话人留一点缓冲窗口。</p>
+            <div class="opt-group">
+              <label class="opt-label"><input type="radio" name="d4" value="本地缓冲保留 7 天后自动清理大音频，仅永久保留每人的 3–6 秒代表切片与声纹向量（推荐）" checked><span><b>保留 7 天自动清理整段大音频</b>（推荐）：7 天内可随时回听任意原声，到期自动删大文件，仅留几百 KB 的代表切片与声纹</span></label>
+              <label class="opt-label"><input type="radio" name="d4" value="跑完转写并提取代表切片后立即删除原始大音频，极致省空间与隐私"><span><b>转写完即删原始大音频</b>：仅保留 3–6 秒代表切片用于早起命名，最省磁盘与最高隐私</span></label>
+              <label class="opt-label"><input type="radio" name="d4" value="全部长期归档到外置固态盘 /Volumes/GuangTou/ 指定目录"><span><b>长期归档到外置盘</b>：转完自动移入 <code>/Volumes/GuangTou/</code> 归档目录</span></label>
+            </div>
+          </div>
+
+          <div class="decision-card" data-key="D5 次日晨报衔接方式">
+            <h4>D5 · 第二天早上「给我前一天的报告」走哪条路？</h4>
+            <p class="desc">你本机已经有一套非常成熟的 <code>zzm-daily-report</code>（融合言壤 + 闪电说 + 柳比歇夫 + ORCA + WHOOP）。</p>
+            <div class="opt-group">
+              <label class="opt-label"><input type="radio" name="d5" value="直接打通现有 zzm-daily-report，早 8 点自动合流「纯机主 + 多人重要对话」出报告（推荐）" checked><span><b>直接打通现有 <code>zzm-daily-report</code></b>（推荐）：不造第二套日报，让原有早报自动吸收昨日多人对话精华，并在言壤里加一键提前触发按钮</span></label>
+              <label class="opt-label"><input type="radio" name="d5" value="在言壤内置独立的纯语音日报生成器（统计各人时长、高频词、分段提要），不依赖外部流程"><span><b>言壤内置独立纯语音日报</b>：完全在言壤 App 内部生成前一天语音统计与对话概览</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="decision-actions">
+          <button type="button" class="primary-btn" id="copyBtn">复制我的拍板结论</button>
+          <span class="copy-hint" id="copyHint">直接按当前默认项开工，或在上方切换后再复制粘贴回对话窗口</span>
+        </div>
+      </section>
+
+      <footer class="doc-foot">
+        <span>文档路径：<code>voxterra/Recorder/docs/plan-offline-diarization-2026-12-26.html</code></span>
+        <span>言壤（VoiceLog）架构方案 · 离线自包含 HTML · 跟随系统明暗主题</span>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<script>
+(function () {
+  // 顶部阅读进度条 + 侧栏目录高亮
+  const bar = document.getElementById('progressBar');
+  const links = Array.from(document.querySelectorAll('#tocNav a'));
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+
+  function onScroll() {
+    const h = document.documentElement.scrollHeight - window.innerHeight;
+    bar.style.transform = 'scaleX(' + (h > 0 ? Math.min(1, Math.max(0, window.scrollY / h)) : 0) + ')';
+    let cur = sections[0];
+    for (const s of sections) {
+      if (s.getBoundingClientRect().top <= 120) cur = s;
+    }
+    links.forEach(a => a.classList.toggle('active', cur && a.getAttribute('href') === '#' + cur.id));
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+
+  // 输出样张 Tab 切换
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(btn.dataset.tab).classList.add('active');
+    });
+  });
+
+  // 一键复制拍板结论
+  const copyBtn = document.getElementById('copyBtn');
+  const copyHint = document.getElementById('copyHint');
+  copyBtn.addEventListener('click', async () => {
+    const lines = ['言壤 v2.0 离线声纹分离方案拍板结论：'];
+    document.querySelectorAll('.decision-card').forEach(card => {
+      const key = card.dataset.key;
+      const checked = card.querySelector('input:checked');
+      if (checked) lines.push(`- ${key}：${checked.value}`);
+    });
+    lines.push('请按以上决策从 Phase 1 开始实施。');
+    const text = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      copyHint.textContent = '已复制到剪贴板，直接粘贴回终端发给我即可开工';
+      copyHint.className = 'copy-hint done';
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      copyHint.textContent = '已复制到剪贴板，直接粘贴回终端发给我即可开工';
+      copyHint.className = 'copy-hint done';
+    }
+  });
+})();
+</script>
+</body>
+</html>

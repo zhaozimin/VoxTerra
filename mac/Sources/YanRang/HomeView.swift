@@ -9,22 +9,31 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var engine: Engine
+    @EnvironmentObject var workshop: WorkshopEngine
+
+    private var activeModelReady: Bool {
+        workshop.activeAsrModelID == "sensevoice" ? workshop.sensevoiceReady : engine.modelReady
+    }
+    private var voiceReady: Bool {
+        engine.enrolled || workshop.contacts.contains(where: { $0.role == "self" && $0.sample_count > 0 })
+    }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             // 状态英雄区
             HStack(spacing: 14) {
                 BreathingDot(active: engine.listening, muted: engine.muted)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(engine.muted ? "已暂停" : engine.listening ? "正在聆听" : "准备中")
-                        .font(.system(size: 27, weight: .bold))
+                        .font(.system(size: 28, weight: .bold))
                     Text(engine.muted ? "已暂停记录，点右侧按钮继续。" : "在后台把你说的话记成今天的笔记。")
-                        .font(.system(size: 15)).foregroundStyle(Color.textSecondary)
+                        .font(.system(size: 15.5)).foregroundStyle(Color.textSecondary)
                 }
                 Spacer()
                 Button { engine.toggleMuted() } label: {
                     Label(engine.muted ? "继续录音" : "暂停录音",
                           systemImage: engine.muted ? "play.fill" : "pause.fill")
+                        .font(.system(size: 14, weight: .medium))
                         .padding(.horizontal, 2)
                 }
                 .controlSize(.large)
@@ -45,12 +54,12 @@ struct HomeView: View {
                 }
                 .frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 9) {
-                    ConfigRow(ok: engine.modelReady, label: "本地模型",
-                              detail: engine.modelReady ? "已就绪 · \(engine.modelName)" : "未下载（必需）")
-                    ConfigRow(ok: engine.enrolled, label: "声纹",
-                              detail: engine.enrolled
+                    ConfigRow(ok: activeModelReady, label: "本地模型",
+                              detail: activeModelReady ? "已就绪 · \(workshop.activeAsrDisplayName)" : "未下载（必需）")
+                    ConfigRow(ok: voiceReady, label: "声纹",
+                              detail: voiceReady
                                 ? (engine.speakerOn ? "已注册 · 声纹门开" : "已注册 · 声纹门关")
-                                : "未注册（设置里可注册）")
+                                : "未注册（前往「声纹名录」注册）")
                     ConfigRow(ok: !engine.vault.isEmpty, label: "保存位置",
                               detail: engine.vault.isEmpty ? "未设置" : engine.vault)
                 }
@@ -60,19 +69,19 @@ struct HomeView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            // 今日实时流
+            // 今日实时流（保留内部滚动）
             VStack(spacing: 0) {
                 HStack {
-                    Text("今天的记录").font(.system(size: 16, weight: .semibold))
+                    Text("今天的记录").font(.system(size: 17, weight: .semibold))
                     Spacer()
-                    Text("\(engine.today.count) 条").font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+                    Text("\(engine.today.count) 条").font(.system(size: 14)).foregroundStyle(Color.textSecondary)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 12)
                 Divider()
                 ScrollView {
                     if engine.today.isEmpty {
                         Text("今天还没有记录。正常说话，文字会实时出现在这里。")
-                            .font(.system(size: 15)).foregroundStyle(Color.textTertiary)
+                            .font(.system(size: 15.5)).foregroundStyle(Color.textTertiary)
                             .frame(maxWidth: .infinity).padding(.vertical, 48)
                     } else {
                         LazyVStack(spacing: 0) {
@@ -80,10 +89,10 @@ struct HomeView: View {
                             ForEach(Array(engine.today.reversed())) { line in
                                 HStack(alignment: .top, spacing: 12) {
                                     Text(line.time)
-                                        .font(.system(size: 13, design: .monospaced))
+                                        .font(.system(size: 14, design: .monospaced))
                                         .foregroundStyle(Color.textTertiary)
-                                        .frame(width: 46, alignment: .leading)
-                                    Text(line.text).font(.system(size: 15)).textSelection(.enabled)
+                                        .frame(width: 72, alignment: .leading)
+                                    Text(line.text).font(.system(size: 16)).textSelection(.enabled)
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.horizontal, 18).padding(.vertical, 10)
@@ -96,7 +105,7 @@ struct HomeView: View {
             .card()
             .frame(maxHeight: .infinity)
         }
-        .padding(20)
+        .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBg)
     }
@@ -104,7 +113,9 @@ struct HomeView: View {
 
 #Preview {
     @Previewable @StateObject var engine = Engine()
+    @Previewable @StateObject var workshop = WorkshopEngine()
     HomeView()
         .environmentObject(engine)
+        .environmentObject(workshop)
         .frame(width: 1000, height: 700)
 }

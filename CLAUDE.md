@@ -12,14 +12,14 @@
 </branding>
 
 <directory>
-voicelog/  - 引擎+菜单栏外壳 (一套引擎两层外壳：菜单栏 lite / Dock 全窗口 full main_window.py + 声纹 speaker.py + 模型获取/续传 + 更新检查 + i18n + 原生窗口)
+voicelog/  - 引擎+菜单栏外壳 (实时引擎 voicelog_menubar.py + 独立离线批处理 Worker batch_worker.py 与 diarize/ 声纹分离融合包 + 模型/更新/i18n)
 mac/       - **原生 SwiftUI 完整版（V1 旗舰）** (Sources/YanRang/*.swift：统一工具栏窗口+四页+菜单栏托盘+注册浮层；用 Process 拉起 voicelog headless 引擎作 sidecar；SPM 构建)
 desktop/   - 已废弃 Tauri 版 (Rust/JS，历史存档，被 mac/ SwiftUI 取代，不再维护)
 tests/     - 行为锚点 (标准库 unittest，钉死纯逻辑：版本比较/模型四态/下载续传锚点/自动更新/i18n/粘贴)
 launchd/   - 开机自启：plist 与装载脚本 (登录即常驻，开发机自用)
 packaging/ - 分发打包 (macos: PyInstaller+签名+公证→.dmg(build-app.sh 嫁接 SwiftUI)；windows: Inno Setup CI 构建→.exe 测试版)
 .github/   - GitHub Actions (build-windows.yml：标准构建发 Release；build-windows-offline.yml：含模型离线版)
-docs/      - README 视觉资产 (logo.png：GitHub README 顶部 hero 用的深色 squircle 应用图标，与运行/打包图标解耦)
+docs/      - README 视觉资产 + 交付快照 (logo.png 与按日期固化的自包含 HTML 审计/方案文档，不承载运行时状态)
 </directory>
 
 <config>

@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 /*
- * [INPUT]: 依赖 Engine、各页面 View、Color 令牌、Asset.trayIcon
- * [OUTPUT]: 对外 public YanRangApp(由 Sources/YanRangApp/main.swift 启动)、统一工具栏 RootView、分段导航 Segmented、窗口居中导航 CenteredNav/NavCenterer(收敛淡入)、状态丸 StatusPill、声纹注册两段式浮层 EnrollConfirmSheet/EnrollOverlay、EngineLauncher(拉起 sidecar 引擎)、AppDelegate(关窗隐藏托盘/退出停引擎/静默启动进后台形态见 Startup.swift)
- * [POS]: YanRangUI 库的外壳层，1:1 复刻 desktop/src/App.tsx 的「标题栏合一」布局；入口下沉到库以放行 SwiftUI 预览
+ * [INPUT]: 依赖 Engine、WorkshopEngine、各页面 View、Color 令牌、Asset.trayIcon
+ * [OUTPUT]: 对外 public YanRangApp(由 Sources/YanRangApp/main.swift 启动)、全宽顶栏 TopNavBar(ZStack 绝对居中六页导航 Segmented + 左 BrandTitle + 右 StatusPill + WindowDragArea)、WindowConfigurator(红绿灯垂直对齐顶栏中线/防离屏)、声纹注册浮层 EnrollConfirmSheet/EnrollOverlay/MicEnrollOverlay、EngineLauncher(拉起 sidecar 引擎)、AppDelegate(关窗隐藏托盘/退出停引擎/静默启动)
+ * [POS]: YanRangUI 库的外壳层，承载主窗口全宽一体顶栏与托盘入口；入口下沉到库以放行 SwiftUI 预览
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
@@ -13,16 +13,19 @@ public struct YanRangApp: App {
     public init() {}
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var engine = Engine()
+    @StateObject private var workshop = WorkshopEngine()
 
     public var body: some Scene {
         // 主窗口：标题设空(根治切页时系统重画出第二个「言壤」的竞态——无文字可渲染)；
         // 原生统一工具栏 → 红绿灯与工具栏项同行；隐藏工具栏背景/分割线 + 窗口底色=页面底色 → 上下一体。
         // app 菜单名由 Info.plist 的 CFBundleName=言壤 提供，不受影响。
         Window("", id: "main") {
-            RootView().environmentObject(engine)
+            RootView()
+                .environmentObject(engine)
+                .environmentObject(workshop)
         }
-        .windowToolbarStyle(.unified)   // 更高的统一工具栏，容纳放大的导航 + 居中红绿灯
-        .defaultSize(width: 1000, height: 700)
+        .windowStyle(.hiddenTitleBar)   // 隐藏系统标题栏 + TopNavBar 铺至窗口最顶(ignoresSafeArea)，彻底掌控绝对居中与热区
+        .defaultSize(width: 1100, height: 750)
 
         // 菜单栏托盘：真 logo(模板图标) + 自定义弹窗(文字可彩色)
         MenuBarExtra {
@@ -97,8 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let launcher = EngineLauncher()
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        if Startup.silent { Startup.enterBackground() }   // 静默启动:无 Dock + 关主窗,仅菜单栏后台记录
-        launcher.start()                                  // App 起 → 引擎起(若尚无引擎在跑)
+        let env = ProcessInfo.processInfo.environment
+        let forceShow = env["YANRANG_FORCE_SHOW"] == "1" || !(env["YANRANG_INITIAL_PAGE"] ?? "").isEmpty
+        if Startup.silent && !forceShow { Startup.enterBackground() }   // 静默启动:无 Dock + 关主窗,仅菜单栏后台记录
+        launcher.start()                                                // App 起 → 引擎起(若尚无引擎在跑)
     }
     // 关最后一个窗口不退出 → App 留在菜单栏(隐藏到托盘)，从 TrayView「打开主窗口」重开
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
@@ -108,65 +113,112 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 // ============================================================================
-//  四个页面
+//  六个页面（新增：离线工坊 + 声纹名录）
 // ============================================================================
 enum Page: CaseIterable, Identifiable {
-    case home, history, settings, about
+    case home, history, workshop, contacts, settings, about
     var id: Self { self }
     var title: String {
         switch self {
-        case .home: "首页"; case .history: "历史"; case .settings: "设置"; case .about: "关于"
+        case .home: "首页"
+        case .history: "历史"
+        case .workshop: "离线工坊"
+        case .contacts: "声纹名录"
+        case .settings: "设置"
+        case .about: "关于"
         }
     }
     var icon: String {
         switch self {
-        case .home: "house"; case .history: "calendar"; case .settings: "gearshape"; case .about: "info.circle"
+        case .home: "house"
+        case .history: "calendar"
+        case .workshop: "waveform.and.person.filled"
+        case .contacts: "person.2"
+        case .settings: "gearshape"
+        case .about: "info.circle"
         }
     }
 }
 
 struct RootView: View {
     @EnvironmentObject var engine: Engine
-    @State private var page: Page = .home
+    @EnvironmentObject var workshop: WorkshopEngine
+    // 支持通过环境变量 YANRANG_INITIAL_PAGE=workshop 启动直达离线工坊，默认进首页
+    @State private var page: Page = {
+        switch ProcessInfo.processInfo.environment["YANRANG_INITIAL_PAGE"] {
+        case "history": return .history
+        case "workshop": return .workshop
+        case "contacts": return .contacts
+        case "settings": return .settings
+        case "about": return .about
+        default: return .home
+        }
+    }()
 
     var body: some View {
-        // .toolbar 挂在稳定父节点(ZStack)而非切页的 switch 结果上：
-        // 切页只换内部页面视图，工具栏项 identity 恒定 → NSToolbar 不重建、测量层不重生 → 无闪跳。
-        ZStack {
-            Color.appBg
+        // 全宽顶栏直接贴顶(y=0..48pt)：红绿灯下移对齐同一水平中线，六页胶囊用 ZStack 锁定在整个窗口正中央。
+        VStack(spacing: 0) {
+            TopNavBar(page: $page)
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 880, minHeight: 600)
-        .background(WindowConfigurator())                 // 窗口底色=appBg，消除工具栏接缝
-        .overlay { if engine.enrollConfirming { EnrollConfirmSheet() } }   // 注册第一段：确认须知(确定/取消)
-        .overlay { if engine.enrolling { EnrollOverlay() } }               // 注册第二段：朗读稿子+倒计时+取消
-        .toolbar { unifiedBar }
-        .toolbarBackground(.hidden, for: .windowToolbar)   // 去背景=去分割线
+        .background(Color.appBg)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 1020, minHeight: 680)
+        .background(WindowConfigurator())
+        .overlay { if engine.enrollConfirming { EnrollConfirmSheet() } }
+        .overlay { if engine.enrolling { EnrollOverlay() } }
+        .overlay { if workshop.micEnrolling { MicEnrollOverlay() } }
+        .onAppear { workshop.attachVault(engine.vault) }
+        .onChange(of: engine.vault) { _, v in workshop.attachVault(v) }
     }
 
-    // 页面切换：纯内容，不挂任何工具栏项。
     @ViewBuilder private var content: some View {
         switch page {
         case .home: HomeView()
         case .history: HistoryView()
-        case .settings: SettingsView()
+        case .workshop: WorkshopView(page: $page)
+        case .contacts: ContactsVoiceView()
+        case .settings: SettingsView(page: $page)
         case .about: AboutView()
         }
     }
+}
 
-    // 统一工具栏：品牌(让出红绿灯) / 导航(钉死窗口几何中线) / 状态丸(右对齐)，1:1 复刻 Tauri 三段语义。
-    // 每项隐藏 Tahoe「共享液态玻璃」底：系统给每个 ToolbarItem 套一层胶囊玻璃，与自绘圆角不重合 → 视觉「框中框」。
-    // .toolbarBackground(.hidden) 只去整条工具栏底，去不掉 per-item 这层，故用 .sharedBackgroundVisibility。
-    @ToolbarContentBuilder
-    private var unifiedBar: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .navigation)    { BrandTitle() }.sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .principal)     { CenteredNav(page: $page) }.sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .primaryAction) { StatusPill() }.sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .navigation)    { BrandTitle() }
-            ToolbarItem(placement: .principal)     { CenteredNav(page: $page) }
-            ToolbarItem(placement: .primaryAction) { StatusPill() }
+/// 顶栏高度（64pt：顶栏胶囊距窗口上沿留足 14pt 呼吸空间，红绿灯 / 言壤 v2.0 / 居中导航胶囊 / 运行状态丸共 y = 32pt 水平中线）
+private let kTopBarHeight: CGFloat = 64
+
+// 全宽一体顶栏：底层空白可拖拽窗口，中层左右品牌+状态丸（左右均与下方内容卡 20pt 网格线对齐），顶层六页胶囊全窗绝对居中。
+private struct TopNavBar: View {
+    @Binding var page: Page
+
+    var body: some View {
+        ZStack {
+            WindowDragArea()
+            HStack(spacing: 0) {
+                BrandTitle()
+                    .padding(.leading, 90)   // 20pt 左边距 + 54pt 三颗红绿灯 + 16pt 呼吸间距
+                Spacer(minLength: 12)
+                StatusPill()
+                    .padding(.trailing, 20)  // 与下方内容卡 20pt 右边距垂直对齐
+            }
+            // ZStack 绝对居中：无论左右宽度是否对称，导航胶囊中心永远等于整个窗口的水平中线
+            Segmented(page: $page)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: kTopBarHeight)
+        .background(Color.appBg)
+    }
+}
+
+// 顶栏空白区域拖拽窗口（按钮区域位于上层，点击优先命中按钮不冲突）
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    private final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) {
+            window?.performDrag(with: event)
         }
     }
 }
@@ -220,9 +272,6 @@ private struct WindowConfigurator: NSViewRepresentable {
             if w.titleVisibility != .hidden { w.titleVisibility = .hidden }
             if w.title != "" { w.title = "" }
             if !w.titlebarAppearsTransparent { w.titlebarAppearsTransparent = true }
-            // 真凶根治:window.backgroundColor 绝不用 appearance-dependent 的【动态 NSColor】——
-            // 否则 NSHostingView 每个 display cycle 都重评估它 → requestUpdate 给自己续命 → 每帧重绘烧 CPU。
-            // 改用【静态色】按当前外观选一次;明暗切换时 SwiftUI 重绘 → updateNSView → 本函数重选覆盖。
             let bg = w.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 ? Coordinator.darkBg : Coordinator.lightBg
             if w.backgroundColor != bg { w.backgroundColor = bg }
@@ -234,11 +283,43 @@ private struct WindowConfigurator: NSViewRepresentable {
 
         private func centerTrafficLights() {
             guard let w = window else { return }
-            for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                guard let b = w.standardWindowButton(type), let sv = b.superview else { continue }
-                let targetY = (sv.bounds.height - b.frame.height) / 2   // 居中到整条标题栏高度
-                if abs(b.frame.origin.y - targetY) > 0.5 {              // 仅在偏离时移动,免每帧 setFrameOrigin 触发 layout
-                    b.setFrameOrigin(NSPoint(x: b.frame.origin.x, y: targetY))
+            guard let closeBtn = w.standardWindowButton(.closeButton),
+                  let titlebarView = closeBtn.superview,
+                  let titlebarContainer = titlebarView.superview,
+                  let themeFrame = titlebarContainer.superview else { return }
+
+            // 将系统标题栏容器高度扩展至 kTopBarHeight(64pt)、宽度收敛到红绿灯区域(84pt)：
+            // ① 红绿灯完整落在父容器内且垂直居中于顶栏中线；② 右侧 84..width 完全让位给 TopNavBar，永不拦截导航按钮点击。
+            let topY = themeFrame.bounds.height - kTopBarHeight
+            let boxW: CGFloat = 84
+            if abs(titlebarContainer.frame.height - kTopBarHeight) > 0.5
+                || abs(titlebarContainer.frame.origin.y - topY) > 0.5
+                || abs(titlebarContainer.frame.width - boxW) > 0.5 {
+                titlebarContainer.frame = NSRect(x: 0, y: topY, width: boxW, height: kTopBarHeight)
+                titlebarView.frame = titlebarContainer.bounds
+            }
+
+            // 隐藏系统标题栏容器内除三颗红绿灯以外的装饰/底纹子视图，消除左上角系统发丝线痕迹
+            let buttons: Set<NSView> = Set(
+                [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { w.standardWindowButton($0) }
+            )
+            for sub in titlebarView.subviews where !buttons.contains(sub) && !sub.isHidden {
+                sub.isHidden = true
+            }
+            for sub in titlebarContainer.subviews where sub !== titlebarView && !sub.isHidden {
+                sub.isHidden = true
+            }
+
+            // 红绿灯垂直居中到 kTopBarHeight / 2，左侧 20pt 与下方内容卡垂直网格线对齐
+            let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+            let startX: CGFloat = 20
+            let spacing: CGFloat = 20
+            for (idx, type) in types.enumerated() {
+                guard let b = w.standardWindowButton(type) else { continue }
+                let targetY = round((titlebarView.bounds.height - b.frame.height) / 2)
+                let targetX = startX + CGFloat(idx) * spacing
+                if abs(b.frame.origin.y - targetY) > 0.5 || abs(b.frame.origin.x - targetX) > 0.5 {
+                    b.setFrameOrigin(NSPoint(x: targetX, y: targetY))
                 }
             }
         }
@@ -250,11 +331,12 @@ private struct BrandTitle: View {
     @EnvironmentObject var engine: Engine
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text("言壤").font(.system(size: 15, weight: .semibold))
-            Text(".").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.brand)
-            Text("v\(engine.version)").font(.system(size: 12))
-                .foregroundStyle(Color.textTertiary).padding(.leading, 6)
+            Text("言壤").font(.system(size: 17, weight: .semibold))
+            Text(".").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brand)
+            Text("v\(engine.version)").font(.system(size: 13))
+                .foregroundStyle(Color.textTertiary).padding(.leading, 5)
         }
+        .fixedSize()
     }
 }
 
@@ -267,7 +349,7 @@ private struct Segmented: View {
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.sunken))
-        .fixedSize()   // 防止工具栏压缩导致「首页」被截成「...」
+        .fixedSize()
     }
 }
 
@@ -279,15 +361,14 @@ private struct SegItem: View {
 
     var body: some View {
         Button { page = p } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: p.icon).font(.system(size: 13, weight: .medium))
                 Text(p.title).font(.system(size: 14, weight: .medium))
             }
-            .padding(.horizontal, 14).padding(.vertical, 6)
+            .padding(.horizontal, 10).padding(.vertical, 6)
             .fixedSize()
             .foregroundStyle(active || hover ? Color.appFg : Color.textTertiary)
             .background(
-                // 选中=实心卡片+阴影;未选中悬停=半透明卡底,明确"可点"
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(active ? Color.card : (hover ? Color.card.opacity(0.55) : .clear))
                     .shadow(color: active ? .black.opacity(0.12) : .clear, radius: 1, y: 1)
@@ -302,105 +383,80 @@ private struct SegItem: View {
 }
 
 // ============================================================================
-//  CenteredNav —— 导航胶囊钉死「窗口几何中线」，切页/缩放/聚焦全程不漂
-//
-//  设计语义 1:1 复刻 Tauri(desktop/src/App.tsx)：absolute left:50%; -translate-x-1/2
-//  —— 导航相对【整窗宽度】居中，不受品牌/状态宽度、不受 NSToolbar 摆放策略影响。
-//
-//  双保险断绝漂移：
-//   ① .frame(maxWidth: .infinity) 让 principal【撑满可用区】→ full-width 项不会被
-//      NSToolbar 在切页时重新摆放（漂移的根源是 content-sized 小项被重新居中）→ 容器位置恒定。
-//   ② NavCenterer 实测容器横向中点、用 offset 把胶囊精确推到 winW/2；并以 page 为依赖，
-//      切页必触发 updateNSView → 重测校正（即便 ① 未完全稳住也能拉回正中）。
-//  offset 施加在胶囊上、不动测量层 → 不自指、无反馈环。零魔法数，居中是几何必然。
+//  统一麦克风朗读注册浮层（CAM++ 离线声纹 + 实时 ECAPA 同步写入，一录双通）
 // ============================================================================
-private struct CenteredNav: View {
-    @Binding var page: Page
-    @State private var navOffset: CGFloat = 0
-    @State private var navReady = false                      // 收敛前隐藏:开屏 settle 期的跳动一律不可见
+private struct MicEnrollOverlay: View {
+    @EnvironmentObject var workshop: WorkshopEngine
+    private var isSelf: Bool { workshop.micEnrollName == "我" }
+    private var extracting: Bool { workshop.micEnrollPhase == "extracting" }
+
     var body: some View {
-        ZStack {
-            Segmented(page: $page)
-                .offset(x: navOffset)
-                .opacity(navReady ? 1 : 0)                   // 位置稳定前不画;稳定后淡入(永不让用户看到颤抖)
-                .animation(.easeOut(duration: 0.18), value: navReady)
+        EnrollCard(width: 470) {
+            HStack(spacing: 8) {
+                Image(systemName: "mic.fill").foregroundStyle(Color.brand)
+                Text(isSelf ? "麦克风朗读注册「我的声纹」" : "现场录制熟人声纹：\(workshop.micEnrollName)")
+                    .font(.system(size: 18, weight: .semibold))
+            }
+            Text(
+                isSelf
+                    ? "请用平时聊天的音量自然朗读下方文字（采集满 20 秒有效人声后自动完成，同时更新白天实时麦与夜间离线声纹，原始音频绝不落盘）："
+                    : "请让「\(workshop.micEnrollName)」用自然语速说几句话，采集满 \(Int(workshop.micEnrollTarget)) 秒有效人声即可记住 TA 的音色："
+            )
+            .font(.system(size: 14))
+            .foregroundStyle(Color.textSecondary)
+            .multilineTextAlignment(.center)
+
+            Text(kEnrollScript)
+                .font(.system(size: 16)).lineSpacing(6)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.sunken))
+
+            VStack(spacing: 8) {
+                // 实时麦克风音量电平条：开口说话立刻跳动，肉眼确认麦克风已接通
+                if !extracting {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 13))
+                            .foregroundStyle(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.sunken)
+                                Capsule()
+                                    .fill(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
+                                    .frame(width: max(6, geo.size.width * workshop.micEnrollLevel))
+                                    .animation(.linear(duration: 0.07), value: workshop.micEnrollLevel)
+                            }
+                        }
+                        .frame(height: 6)
+                        Text(workshop.micEnrollLevel > 0.15 ? "收音中" : "请说话")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
+                ProgressView(value: min(1.0, workshop.micEnrollProgress))
+                    .tint(Color.brand)
+                HStack {
+                    Text(extracting
+                         ? "正在提取 CAM++ 中文声纹特征…"
+                         : String(format: "已采集有效人声 %.1f / %.0f 秒", workshop.micEnrollVoiced, workshop.micEnrollTarget))
+                        .font(.system(size: 13.5)).monospacedDigit()
+                        .foregroundStyle(extracting ? Color.brand : Color.textSecondary)
+                    Spacer()
+                    if !extracting {
+                        Text("\(Int(workshop.micEnrollProgress * 100))%")
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(Color.textTertiary)
+                    }
+                }
+            }
+
+            Button("取消") { workshop.cancelMicEnroll() }
+                .controlSize(.large)
+                .disabled(extracting)
+                .clickable()
         }
-        .frame(maxWidth: .infinity)                          // 撑满可用区 → 不随切页被重新摆放
-        .background(NavCenterer(offset: $navOffset, ready: $navReady))
-    }
-}
-
-// 测量「导航容器」在窗口内容区坐标系的横向中点，算出推到窗口几何中线所需 offset。
-//
-// 切页漂移根因(已确诊)：旧实现里 principal 是 content-sized 小项，切页时被 NSToolbar 重新摆到
-// 偏右，而切页【无任何重测信号】(didResize 只缩放发、layout() 纯移位不触发) → offset 停旧值 → 跟漂。
-// 本版：① 容器 maxWidth 撑满 → 不再被重摆；② page 入参 → 切页必触发 updateNSView → 重测兜底。
-// 坐标用 AppKit convert(to: contentView)(比 SwiftUI .global 跨 NSToolbar host 可靠)。
-private struct NavCenterer: NSViewRepresentable {
-    @Binding var offset: CGFloat
-    @Binding var ready: Bool         // 位置收敛后置 true → 胶囊淡入(开屏 settle 期保持隐藏,杜绝可见颤抖)
-    func makeCoordinator() -> Coordinator { Coordinator(offset: $offset, ready: $ready) }
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async { context.coordinator.attach(v) }
-        return v
-    }
-    func updateNSView(_ v: NSView, context: Context) {
-        DispatchQueue.main.async { context.coordinator.attach(v) }
-    }
-
-    final class Coordinator {
-        private let offset: Binding<CGFloat>
-        private let ready: Binding<Bool>
-        private weak var view: NSView?
-        private weak var window: NSWindow?
-        private var observer: NSObjectProtocol?
-        private var stableCount = 0                       // 连续 N 拍位置不再变 = 收敛
-        init(offset: Binding<CGFloat>, ready: Binding<Bool>) { self.offset = offset; self.ready = ready }
-
-        func attach(_ v: NSView) {
-            view = v
-            measure()                                    // 立即测一次
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.measure() }
-            let w = v.window
-            guard w !== window else { return }           // 以下仅在首次出现/换窗时做一次
-            if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
-            window = w
-            if let w {
-                observer = NotificationCenter.default.addObserver(    // 缩放信号
-                    forName: NSWindow.didResizeNotification, object: w, queue: .main
-                ) { [weak self] _ in self?.measure() }
-            }
-            // 开屏密集补测:窗口/工具栏/状态丸布局逐拍落定,直到位置连续两拍不变(收敛)才淡入。
-            for d in [0.0, 0.05, 0.1, 0.18, 0.28, 0.4, 0.6, 0.9, 1.3, 2.0] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.measure() }
-            }
-            // 兜底:万一始终不收敛(异常),2.5s 后也强制显示,杜绝导航永久隐身。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                guard let self else { return }
-                self.measure()
-                if !self.ready.wrappedValue { self.ready.wrappedValue = true }
-            }
-        }
-
-        // 容器中点 → 窗口内容区中线 的水平位移。content 与 titlebar 同对齐窗口横轴，故中线一致。
-        // offset 施加在胶囊上、不动本测量层 → boxCenter 与 offset 无关，无反馈环。
-        // 收敛门:位置仍在动(>2px)就应用新值并清零计数(此时胶囊仍隐藏,跳动不可见);
-        // 连续两拍 ≤2px 不变 = 布局已 settle → 置 ready 淡入。死区 2px 同时滤掉子像素舍入抖。
-        func measure() {
-            guard let v = view, let content = v.window?.contentView else { return }
-            let boxCenter = v.convert(v.bounds, to: content).midX
-            let target = (content.bounds.width / 2) - boxCenter
-            if abs(target - offset.wrappedValue) > 2.0 {
-                offset.wrappedValue = target
-                stableCount = 0
-            } else {
-                stableCount += 1
-                if stableCount >= 2 && !ready.wrappedValue { ready.wrappedValue = true }
-            }
-        }
-
-        deinit { if let o = observer { NotificationCenter.default.removeObserver(o) } }
     }
 }
 
@@ -412,11 +468,9 @@ struct StatusPill: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 9, height: 9)
             Text(engine.muted ? "已暂停" : engine.listening ? "聆听中" : "准备中")
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 13.5, weight: .medium))
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        // 同心：半径=窗口外角(16) − 内缩(≈8) = 8pt continuous。放弃满胶囊——胶囊半径=高/2 是自适应，
-        // 不知道窗口外角是 16，丸高一变就漂、永远凑不出同心。显式钉死半径，同心是设计出来的。
+        .padding(.horizontal, 11).padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.card))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.hairline, lineWidth: 1))
         .fixedSize()

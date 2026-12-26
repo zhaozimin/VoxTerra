@@ -14,6 +14,8 @@
   (设置改 config.yaml,声纹注册走托盘+系统通知)。数据落 `%APPDATA%\VoiceLog`。复用 speaker/i18n。
 - `transcribe_fw.py`: faster-whisper(CTranslate2) 转写封装,接口与 mlx_whisper.transcribe 对齐(吃 16k
   float32,吐文本)。有 N 卡 cuda/float16,否则 cpu/int8。Windows 端的转写引擎,亦可在 Mac 验证。
+- `transcribe_sensevoice.py`: 达摩院 SenseVoice-Small int8 ONNX 转写封装(基于 sherpa-onnx),接口与 `mlx_whisper.transcribe` 同构；支持断点续传下载与自动剥离控制标签，被实时引擎与离线管线共用。
+- `text_polish.py`: 转写后处理单一真相源(`apply_replace_rules` / `apply_terms` / `polish_transcript`)，同时承载精确纠错(`错词 = 正词`)与专有名称关键词归正(2字严格同音、≥3字兼容平翘舌/前后鼻音、ASCII 大小写与连字符弹性归一)，被实时引擎与离线管线共用。
 - `model_fetch.py`: 跨平台「模型获取」中枢(mac/win 共用)。**绕开 HF/镜像,直接从本项目 GitHub Release
   下载模型 zip**(国内可达)。`download_model` = **自带重试的断点续传器**(为慢/频繁中断的网络而生,点一次磨到下满):
   断后从 .part 精确字节带 Range 续(权威 total 取 Content-Range,认 206 分片);有进展清失速、每次断后至少歇 _MIN_NAP
@@ -26,6 +28,8 @@
   TeamID 是本人,挡篡改)→ mac 派 helper 等本进程退出后 `ditto` 原子替换+重启(失败回滚不致砖);win 跑新 Setup.exe
   由 Inno 覆盖。`asset_url`/`app_bundle_root` 纯函数可单测。源码运行识别为非打包→退回打开下载页。
 - `speaker.py`: 声纹门控子模块。`SpeakerGate` 用 ECAPA-TDNN(speechbrain) 把语音映射成 192 维音色指纹，注册机主质心后逐句算余弦相似度裁决「是不是机主」。懒加载、fail-open(未注册/故障一律放行)、附「提取质量」自一致性指标。
+- `batch_worker.py`: 离线批处理独立子进程与 CLI 入口(`run` / `enroll-mic` / `enroll-self` / `speakers` / `rename` / `rename-contact` / `delete-speaker` / `hide` / `recalibrate` / `ensure-models`)；持有 macOS `caffeinate` 防休眠锁，原子写 `batch_state.json`，支持麦克风朗读 20 秒同步写入 CAM++ 与实时 ECAPA 声纹，落实 D4 落盘校验后安全即删原音。
+- `diarize/`: 离线长音频声纹分离与单文件融合领域包（7 个文件，见 `diarize/CLAUDE.md`），提供四级北京时间解析、实时锚点 RANSAC 锁定、CAM++ 多人聚类与单文件幂等合并。
 - `enroll_ui.py`: 声纹注册 UI 面(PyObjC/Cocoa)。`EnrollWindow` 两阶段：须知页(本地/隐私说明+开始按钮，不录音)→点开始→朗读页(句子+进度条)。纯展示层，采集逻辑在主文件 `Recorder.enroll`(质量驱动)，进度由 rumps.Timer 喂。
 - `replace_ui.py`: 关键词管理 UI 面(PyObjC/Cocoa，**模态**——无 Dock 进程唯有模态窗口能稳拿键盘焦点)。`ReplaceWindow.run_modal()` 返回编辑后的文本，主文件 `parse_corrections`/`write_corrections` 解析为「精确纠错 rules(`错=正`) + 识别词库 terms(单写目标词，注入 prompt)」并写回 config。
 - `i18n.py`: 多语言中枢(中/英/日)。**界面语言**(UI 文案+注册文案,config `ui_language`) 与 **主语言**(=whisper 转写语言,config `primary_language`) **解耦**；**辅语言**(`secondary_language`)注入 initial_prompt 强化中英混说偏置。菜单栏三子菜单独立切换。

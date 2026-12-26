@@ -140,18 +140,20 @@ final class Engine: ObservableObject {
     private var lastNoteTodayKey: String? = nil
     private var lastModelFp = ""
 
-    let version = "1.2"
+    let version = "2.0"
 
-    // 四张模型卡（固定清单）；state 由 syncModels() 依 state.json + 目录扫描派生。
+    // 五张识别模型卡（SenseVoice 中文旗舰置顶 + 四档 Whisper MLX）；state 由 syncModels() 依本地目录+状态派生。
     @Published var models: [ModelItem] = [
-        .init(id: "tiny",  name: "Whisper Tiny",  filename: "whisper-mlx-tiny",
-              sizeText: "≈ 75 MB",  desc: "最快最省，准确度一般，随手速记够用", recommended: false, state: .notDownloaded),
-        .init(id: "base",  name: "Whisper Base",  filename: "whisper-mlx-base",
-              sizeText: "≈ 145 MB", desc: "速度快，日常口语足够", recommended: false, state: .notDownloaded),
+        .init(id: "sensevoice", name: "SenseVoice Small", filename: "sensevoice-small",
+              sizeText: "≈ 230 MB", desc: "达摩院中文旗舰：中文更准、彻底零幻觉、速度 5×（配合 Gemini 润色推荐）", recommended: true, state: .notDownloaded),
+        .init(id: "turbo", name: "Whisper Turbo", filename: "whisper-mlx-turbo",
+              sizeText: "≈ 1.5 GB", desc: "中英密集术语强，支持提示词偏置", recommended: false, state: .notDownloaded),
         .init(id: "small", name: "Whisper Small", filename: "whisper-mlx-small",
               sizeText: "≈ 480 MB", desc: "速度与准确度均衡", recommended: false, state: .notDownloaded),
-        .init(id: "turbo", name: "Whisper Turbo", filename: "whisper-mlx-turbo",
-              sizeText: "≈ 1.5 GB", desc: "准确度高且快，离线版默认", recommended: true, state: .notDownloaded),
+        .init(id: "base",  name: "Whisper Base",  filename: "whisper-mlx-base",
+              sizeText: "≈ 145 MB", desc: "速度快，日常口语足够", recommended: false, state: .notDownloaded),
+        .init(id: "tiny",  name: "Whisper Tiny",  filename: "whisper-mlx-tiny",
+              sizeText: "≈ 75 MB",  desc: "最快最省，准确度一般，随手速记够用", recommended: false, state: .notDownloaded),
     ]
 
     var listening: Bool { !muted && live }
@@ -336,20 +338,47 @@ final class Engine: ObservableObject {
         }
     }
 
-    // 复刻 Python model_ready：目录里有 weights.*(≥1MB) 或 model.bin
+    // 复刻 Python model_ready：MLX(weights.*) / CT2(model.bin) / SenseVoice(tokens.txt + model*.onnx)
     private func modelOnDisk(_ filename: String) -> Bool {
-        guard !dataDir.isEmpty else { return false }
-        let dir = URL(fileURLWithPath: dataDir)
+        let baseDir = dataDir.isEmpty ? bridge.path : dataDir
+        let dir = URL(fileURLWithPath: baseDir)
             .appendingPathComponent("models").appendingPathComponent(filename)
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return false }
+        return Self.dirHasModelWeights(dir)
+    }
+
+    private static func dirHasModelWeights(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) else { return false }
+        var hasTokens = false
+        var hasOnnx = false
         for u in items {
             let n = u.lastPathComponent
-            guard n.hasPrefix("weights.") || n == "model.bin" else { continue }
-            let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            if size >= 1_000_000 { return true }
+            let rv = try? u.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            if rv?.isDirectory == true {
+                if dirHasModelWeights(u) { return true }
+                continue
+            }
+            let size = rv?.fileSize ?? 0
+            if (n.hasPrefix("weights.") || n == "model.bin") && size >= 1_000_000 { return true }
+            if n == "tokens.txt" { hasTokens = true }
+            if n.hasPrefix("model") && n.hasSuffix(".onnx") && size >= 1_000_000 { hasOnnx = true }
         }
-        return false
+        return hasTokens && hasOnnx
+    }
+
+    /// 供外部(如 SenseVoice 经 batch_worker 下完/切换)立即刷新本地模型卡状态与当前激活名。
+    func refreshLocalModels(activeFilename: String? = nil) {
+        if let name = activeFilename, !name.isEmpty {
+            modelName = name
+            pendingModelName = name
+        }
+        for i in models.indices {
+            if modelOnDisk(models[i].filename) {
+                if case .downloading = models[i].state {} else { models[i].state = .downloaded }
+            }
+        }
+        lastModelFp = ""
     }
 
     // ---------------- 模型命令（乐观更新 + 下命令；四档均托管）----------------
@@ -414,7 +443,8 @@ final class Engine: ObservableObject {
     // ========================================================================
     //  今日 / 历史 / 搜索：直接读 vault 的 *.md
     // ========================================================================
-    private static let lineRE = try! NSRegularExpression(pattern: #"^- \*\*(\d{2}:\d{2})\*\* (.+)$"#)
+    // 兼容实时 HH:MM 与离线融合 HH:MM:SS 行
+    private static let lineRE = try! NSRegularExpression(pattern: #"^- \*\*(\d{2}:\d{2}(?::\d{2})?)\*\* (.+)$"#)
     private static let dayRE  = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}$"#)
 
     private func parseMd(_ url: URL) -> [LogLine] {

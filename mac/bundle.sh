@@ -37,11 +37,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>YanRang</string>
   <key>CFBundleIdentifier</key><string>com.zhaozimin.voicelog.swift</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.2</string>
-  <key>CFBundleVersion</key><string>1.2</string>
+  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>CFBundleVersion</key><string>2.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>言壤需要访问麦克风，用于在本机录制 15–20 秒声纹样本或实时转写语音；原始音频从不离开你的电脑。</string>
   <!-- 常驻菜单栏前端：退出 App Nap，闲置后首次点击不再卡顿(图标/窗口即时响应) -->
   <key>NSAppSleepDisabled</key><true/>
 </dict>

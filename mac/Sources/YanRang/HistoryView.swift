@@ -12,15 +12,16 @@ private struct LineList: View {
     var body: some View {
         if lines.isEmpty {
             Text("这一天没有记录。")
-                .font(.callout).foregroundStyle(Color.textTertiary)
+                .font(.system(size: 15)).foregroundStyle(Color.textTertiary)
                 .frame(maxWidth: .infinity).padding(.vertical, 40)
         } else {
-            ForEach(lines) { line in
+            // 倒序展示：最新说的话排最上面，与首页实时流保持一致
+            ForEach(Array(lines.reversed())) { line in
                 HStack(alignment: .top, spacing: 12) {
                     Text(line.time)
-                        .font(.system(.caption, design: .monospaced)).monospacedDigit()
-                        .foregroundStyle(Color.textTertiary).frame(width: 42, alignment: .leading)
-                    Text(line.text).font(.callout).textSelection(.enabled)
+                        .font(.system(size: 14, design: .monospaced)).monospacedDigit()
+                        .foregroundStyle(Color.textTertiary).frame(width: 72, alignment: .leading)
+                    Text(line.text).font(.system(size: 15.5)).textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
@@ -38,13 +39,15 @@ struct HistoryView: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             // 搜索：置顶通栏
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color.textTertiary)
-                TextField("搜索全部历史…", text: $query).textFieldStyle(.plain)
+                Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(Color.textTertiary)
+                TextField("搜索全部历史…", text: $query)
+                    .font(.system(size: 15))
+                    .textFieldStyle(.plain)
             }
-            .padding(.horizontal, 12).frame(height: 36)
+            .padding(.horizontal, 14).frame(height: 40)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.card))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.hairline, lineWidth: 1))
 
@@ -53,20 +56,20 @@ struct HistoryView: View {
                 VStack(spacing: 10) {
                     CalendarView(selected: $date, logDays: engine.historyDates())
                     Button { date = Date() } label: {
-                        Text("今天").frame(maxWidth: .infinity)
+                        Text("今天").font(.system(size: 14.5, weight: .medium)).frame(maxWidth: .infinity)
                     }
                     .controlSize(.large).clickable()
                 }
                 .fixedSize(horizontal: true, vertical: false)
 
-                // 右：当天记录 / 搜索结果
+                // 右：当天记录 / 搜索结果（保留内部滚动）
                 VStack(spacing: 0) {
                     if searching {
                         let results = engine.search(query)
                         let total = results.reduce(0) { $0 + $1.lines.count }
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(Color.textTertiary)
-                            Text("找到 \(total) 行 · \(results.count) 天").font(.system(size: 14, weight: .semibold))
+                            Text("找到 \(total) 行 · \(results.count) 天").font(.system(size: 16, weight: .semibold))
                             Spacer()
                         }
                         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -74,13 +77,13 @@ struct HistoryView: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 if results.isEmpty {
-                                    Text("没有匹配的记录。").font(.callout).foregroundStyle(Color.textTertiary)
+                                    Text("没有匹配的记录。").font(.system(size: 15)).foregroundStyle(Color.textTertiary)
                                         .frame(maxWidth: .infinity).padding(.vertical, 40)
                                 } else {
                                     ForEach(results, id: \.date) { g in
                                         Text(g.date)
-                                            .font(.caption).fontWeight(.medium).foregroundStyle(Color.textSecondary)
-                                            .padding(.horizontal, 20).padding(.vertical, 6)
+                                            .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Color.textSecondary)
+                                            .padding(.horizontal, 20).padding(.vertical, 7)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .background(Color.sunken)
                                         LineList(lines: g.lines)
@@ -91,11 +94,11 @@ struct HistoryView: View {
                     } else {
                         HStack {
                             Image(systemName: "calendar").foregroundStyle(Color.textTertiary)
-                            Text(ymdKey(date)).font(.system(size: 14, weight: .semibold))
+                            Text(ymdKey(date)).font(.system(size: 16, weight: .semibold))
                             Spacer()
                             Text("\(engine.lines(for: date).count) 条")
-                                .font(.caption).foregroundStyle(Color.textSecondary)
-                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+                                .padding(.horizontal, 9).padding(.vertical, 3)
                                 .background(Capsule().fill(Color.sunken))
                         }
                         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -107,7 +110,7 @@ struct HistoryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(20)
+        .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.appBg)
     }

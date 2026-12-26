@@ -6,4 +6,8 @@ rumps
 pyyaml
 tzdata
 speechbrain   # 声纹门控(ECAPA-TDNN 说话人验证)；依赖 torch/torchaudio(silero 已带入)
+sherpa-onnx   # 离线说话人分离(Pyannote 3.0 分割 + 达摩院 CAM++ 中文声纹，Apache-2.0)
+av            # PyAV 流式解码 MP4/MP3/M4A 等长音频(零 GB 级临时 WAV)
+scipy         # 跨全天未知说话人凝聚层次聚类(AHC)
+pypinyin      # 中文专有名称同音/近音自动纠偏(MIT，SenseVoice/Whisper 通用)
 pyobjc-framework-AVFoundation  # 启动主动申请麦克风权限(macOS)

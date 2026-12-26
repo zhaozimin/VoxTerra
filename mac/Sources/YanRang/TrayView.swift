@@ -102,12 +102,13 @@ struct TrayView: View {
     private var linksCard: some View {
         VStack(spacing: 2) {
             LinkRow(name: "作者主页", domain: "zhaozimin.cn", url: "https://zhaozimin.cn") {
-                Image(systemName: "globe")
-                    .font(.system(size: 14))
-                    .foregroundStyle(iconTint)
+                BrandIcon(path: Brand.zzm, color: iconTint).frame(width: 15, height: 15)
             }
-            LinkRow(name: "Obsidian 资料库", domain: "guangtou.me", url: "https://guangtou.me") {
+            LinkRow(name: "Obsidian 资料库", domain: "obsidian.zhaozimin.cn", url: "https://obsidian.zhaozimin.cn") {
                 BrandIcon(path: Brand.obsidian, color: iconTint).frame(width: 15, height: 15)
+            }
+            LinkRow(name: "课程网站", domain: "edu.zhaozimin.cn", url: "https://edu.zhaozimin.cn") {
+                StarMapIcon(color: iconTint).frame(width: 15, height: 15)
             }
             LinkRow(name: "GitHub", domain: "zhaozimin", url: "https://github.com/zhaozimin") {
                 BrandIcon(path: Brand.github, color: iconTint).frame(width: 15, height: 15)

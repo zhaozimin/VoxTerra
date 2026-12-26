@@ -53,6 +53,7 @@ from silero_vad import load_silero_vad, VADIterator
 
 from speaker import SpeakerGate
 from model_fetch import model_ready, model_status_key, download_model, get_model_url, MAC_MODEL_URL, model_hint
+from text_polish import ascii_elastic_pat as _ascii_pat, apply_replace_rules, apply_terms
 import update_check
 import auto_update
 import i18n
@@ -93,7 +94,7 @@ CFG = CFG or {}
 
 SR = 16000
 BLOCK = 512  # Silero v5 在 16k 采样率下要求每块正好 512 个采样
-MODEL = CFG.get("model", "mlx-community/whisper-large-v3-turbo")
+MODEL = CFG.get("asr_model") or CFG.get("model", "mlx-community/whisper-large-v3-turbo")
 # 模型来源:config 写 "auto"(打包默认)→ 本程序托管,放 DATA/models,缺失则从 GitHub 下载(国内可达);
 # 写 HF repo 名或本地路径 → 直接用(开发/进阶,行为不变)。
 MANAGED_MODEL = str(MODEL).strip().lower() == "auto"
@@ -345,30 +346,9 @@ def _rms_dbfs(x: np.ndarray) -> float:
     return 20.0 * np.log10(rms + 1e-9)
 
 
-def _ascii_pat(k: str) -> str:
-    """ASCII 键 → 弹性正则：键里的字母数字按序匹配，字符间容忍任意空白/连字符——
-    一条规则即吸收 whisper 把同一口语词吐成「web coding / webcoding / Web-coding」的
-    分词与连字符歧义。首尾用「非字母数字」零宽断言守住词边界，保留 Cloud→Claude
-    不误伤 iCloud/Cloudflare 的既有保护。纯符号怪键退回精确转义。"""
-    chars = re.findall(r"[A-Za-z0-9]", k)
-    if not chars:
-        return re.escape(k)
-    core = r"[\s\-]*".join(re.escape(c) for c in chars)
-    return rf"(?<![A-Za-z0-9])(?:{core})(?![A-Za-z0-9])"
-
-
 def apply_replace(text: str) -> str:
-    """专名纠错。ASCII 键空白/连字符弹性匹配(吸收 whisper 多形态)；键全小写 → 大小写
-    不敏感(口语词首字母大小写随句首浮动)，键含大写 → 区分大小写(守住 Cloud≠日常 cloud,
-    否则「the cloud」会被错纠成「the Claude」)。非 ASCII 键(中文专名)精确替换。
-    回替用 lambda 包一层，免 re.sub 把替换串里的反斜杠当转义序列。"""
-    for k, v in REPLACE.items():
-        if k.isascii() and k.strip():
-            flags = re.IGNORECASE if k == k.lower() else 0
-            text = re.sub(_ascii_pat(k), lambda m, v=v: v, text, flags=flags)
-        else:
-            text = text.replace(k, v)
-    return text
+    """专名纠错（委托 text_polish 单一真相源，同时保持既有单测接口）。"""
+    return apply_replace_rules(text, REPLACE)
 
 
 def current_prompt():
@@ -501,8 +481,10 @@ def apply_settings(app, vals: dict) -> None:
         pass
 
 
-# ---------------- 四档模型：按 id 下载 / 切换 / 删除（菜单栏与 headless 共用，写进度入 state）----------------
+# ---------------- 五档模型：sensevoice + 四档 Whisper 下载 / 切换 / 删除 ----------------
 def _model_dir(model_id: str) -> Path:
+    if model_id == "sensevoice":
+        return DATA / "models" / "sensevoice-small"
     return DATA / "models" / f"whisper-mlx-{model_id}"
 
 
@@ -511,7 +493,7 @@ def download_model_by_id(state: dict, model_id: str) -> None:
     下载器自带重试断点续传(慢/抖网络点一次磨到下满);state['model_cancel']=True 可中途喊停。幂等。
     代际守护:每次下载领一个递增 gen,_run 收尾只在「我仍是当前下载」时落终态——
     防『取消后立刻重点』时旧线程的收尾写回踩坏新下载的状态。"""
-    if model_id not in ("tiny", "base", "small", "turbo"):
+    if model_id not in ("sensevoice", "tiny", "base", "small", "turbo"):
         append_err(f"download_model_by_id: invalid {model_id!r}"); return
     dest = _model_dir(model_id)
     if model_ready(dest) or state.get("model_dl"):
@@ -521,7 +503,8 @@ def download_model_by_id(state: dict, model_id: str) -> None:
     state["model_dl"] = True
     state["model_dl_id"] = model_id
     # 续传:.part 已有进度则保留上次百分比,避免从 64% 闪回 0%;全新下载才归零
-    state["model_pct"] = 0 if not (dest.parent / (dest.name + ".part.zip")).exists() else state.get("model_pct", 0)
+    part_hint = (dest.parent / f".{dest.name}.tar.bz2.part") if model_id == "sensevoice" else (dest.parent / (dest.name + ".part.zip"))
+    state["model_pct"] = 0 if not part_hint.exists() else state.get("model_pct", 0)
     state["model_cancel"] = False                     # 新下载:清掉上次遗留的取消旗标
     state["model_result"] = None                      # 清掉上次的失败/成功标记,免得卡片显示陈旧结果
     state["model_result_id"] = None
@@ -529,11 +512,23 @@ def download_model_by_id(state: dict, model_id: str) -> None:
     def _run():
         status = {}
         try:
-            download_model(get_model_url(model_id, "mac"),
-                           dest,
-                           lambda f: state.__setitem__("model_pct", round(f * 100)),
-                           should_cancel=lambda: bool(state.get("model_cancel")),
-                           status=status)
+            if model_id == "sensevoice":
+                import transcribe_sensevoice
+                try:
+                    transcribe_sensevoice.ensure_sensevoice_model(
+                        dest,
+                        progress_cb=lambda f: state.__setitem__("model_pct", round(f * 100)),
+                        should_cancel=lambda: bool(state.get("model_cancel")),
+                    )
+                    status["state"] = "ok"
+                except Exception:
+                    status["state"] = "cancelled" if state.get("model_cancel") else "fail"
+            else:
+                download_model(get_model_url(model_id, "mac"),
+                               dest,
+                               lambda f: state.__setitem__("model_pct", round(f * 100)),
+                               should_cancel=lambda: bool(state.get("model_cancel")),
+                               status=status)
         finally:                                       # 即便 finalize 抛异常也要复位,否则 model_dl 泄漏=后续全堵
             if state.get("model_dl_gen") == gen:       # 仅当我仍是当前下载,才落终态(代际守护)
                 state["model_dl"] = False
@@ -545,12 +540,14 @@ def download_model_by_id(state: dict, model_id: str) -> None:
 
 
 def use_model_by_id(model_id: str) -> bool:
-    """切到某已下载档位:写 config.model 为其绝对路径 + 更新全局(下次转写/重开流即用)。"""
+    """切到某已下载档位:写 config.asr_model(兼容旧版 model 键) + 更新全局(下次转写即用)。"""
     global MODEL, MANAGED_MODEL
     dest = _model_dir(model_id)
     if not model_ready(dest):
         return False
-    set_config_str("model", str(dest))
+    set_config_str("asr_model", str(dest))
+    if model_id != "sensevoice":
+        set_config_str("model", str(dest))
     MODEL = str(dest)
     MANAGED_MODEL = False
     return True
@@ -736,6 +733,26 @@ class Recorder(threading.Thread):
                 return
             wav = np.concatenate(voiced_frames) if voiced_frames else np.zeros(0, np.float32)
             st["enroll_ok"] = bool(wav.size) and self.speaker.enroll(wav)  # 只拿有效语音去建质心
+            # 同步一份到离线 CAM++ 声纹库（若模型已就绪），彻底打通设置页与离线工坊的本人声纹
+            if st["enroll_ok"] and wav.size >= SR * 2:
+                try:
+                    from diarize.models import diarize_models_ready
+                    from diarize.pipeline import SherpaDiarizer
+                    from diarize.voiceprint_db import DEFAULT_MODEL_TAG, VoiceprintDB
+
+                    if diarize_models_ready():
+                        diar = SherpaDiarizer()
+                        win, step, embs = SR * 4, SR * 2, []
+                        for off in range(0, max(1, wav.size - SR * 2 + 1), step):
+                            chunk = wav[off: off + win]
+                            if chunk.size >= SR * 2:
+                                vec = diar.extract_embedding(chunk)
+                                if vec.size > 0:
+                                    embs.append(vec)
+                        if embs:
+                            VoiceprintDB().enroll_self(embs, model_tag=DEFAULT_MODEL_TAG)
+                except Exception:
+                    pass
             st["enroll_quality"] = self.speaker.last_quality
             st["enrolled"] = self.speaker.enrolled
             st["enrolling"] = False
@@ -751,18 +768,25 @@ class Recorder(threading.Thread):
             self.state["need_model"] = True   # 模型未下载,别硬转(会抛错);菜单提示用户去下
             return
         try:
-            result = mlx_whisper.transcribe(
-                utt, path_or_hf_repo=MODEL, language=i18n.whisper_lang(),  # 转写语言跟随所选 UI 语言
-                initial_prompt=current_prompt(),    # 当前语言基础提示 + 识别词库
-                condition_on_previous_text=False,   # 防复读式幻觉滚雪球
-            )
+            import transcribe_sensevoice
+            if transcribe_sensevoice.sensevoice_ready(MODEL):
+                result = transcribe_sensevoice.transcribe(
+                    utt, path_or_hf_repo=MODEL, language=i18n.whisper_lang() or "auto",
+                )
+            else:
+                result = mlx_whisper.transcribe(
+                    utt, path_or_hf_repo=MODEL, language=i18n.whisper_lang(),  # 转写语言跟随所选 UI 语言
+                    initial_prompt=current_prompt(),    # 当前语言基础提示 + 识别词库
+                    condition_on_previous_text=False,   # 防复读式幻觉滚雪球
+                )
             text = (result.get("text") or "").strip()
         except Exception:
             append_err("transcribe: " + traceback.format_exc())
             return
         if not text or is_junk(text):  # 空串 / 字幕水印幻觉 —— 直接丢弃，不污染日志
             return
-        text = apply_replace(text)     # 专名纠错（ASCII 词按词边界，安全）
+        text = apply_replace(text)     # 精确纠错（错词 = 正词）
+        text = apply_terms(text, TERMS)  # 专有名称关键词归正（SenseVoice / Whisper 通用）
 
         sink = write_line(text)        # 外置盘掉线会自动回退内置盘
         if sink == "lost":
