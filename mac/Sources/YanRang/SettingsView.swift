@@ -52,13 +52,7 @@ enum SettingsTab: CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @Binding var page: Page
-    @State private var tab: SettingsTab = {
-        switch ProcessInfo.processInfo.environment["YANRANG_SETTINGS_TAB"] {
-        case "models": return .models
-        case "params": return .params
-        default: return .lang
-        }
-    }()
+    @Binding var tab: SettingsTab
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -200,12 +194,20 @@ private struct LangRow: View {
 private struct ModelsTab: View {
     @EnvironmentObject var engine: Engine
     @EnvironmentObject var workshop: WorkshopEngine
+    @State private var showMoreModels = false
+
+    private var turboModel: ModelItem? { engine.models.first(where: { $0.id == "turbo" }) }
+    private var senseVoiceModel: ModelItem? { engine.models.first(where: { $0.id == "sensevoice" }) }
+    private var extraModels: [ModelItem] {
+        engine.models.filter { $0.id != "turbo" && $0.id != "sensevoice" }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("本地语音模型中心（识别 + 声纹分离统一管理）").font(.system(size: 16, weight: .semibold))
-                Text("全部模型在本机离线运行，零 API 费用。中文日常与配合 Gemini 润色推荐优先使用「SenseVoice Small」（更准、零幻觉、5× 极速）；英文密集术语可切回「Whisper Turbo」。")
-                    .font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+                Text("本地语音模型").font(.system(size: 16, weight: .semibold))
+                Text("模型下载后全程在你自己的电脑上离线运行，选一张下载完成即可直接使用。")
+                    .font(.system(size: 13.5)).foregroundStyle(Color.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,27 +224,38 @@ private struct ModelsTab: View {
                 .background(Color.brandSubtle, in: RoundedRectangle(cornerRadius: 8))
             }
 
-            // 紧凑行高 + 大字号：五档识别模型 + 声纹分离卡一屏完整展示，不触发滚动条
-            VStack(spacing: 0) {
-                ForEach(Array(engine.models.enumerated()), id: \.element.id) { i, m in
-                    if i > 0 { Divider() }
-                    ModelRow(model: m)
+            // 双主卡并排：标准推荐(Whisper Turbo) + 轻量快速(SenseVoice)
+            HStack(spacing: 12) {
+                if let m = turboModel {
+                    FeaturedModelCard(
+                        model: m,
+                        badgeText: "标准推荐",
+                        badgeFg: Color.brand,
+                        badgeBg: Color.brandSubtle
+                    )
+                }
+                if let m = senseVoiceModel {
+                    FeaturedModelCard(
+                        model: m,
+                        badgeText: "轻量快速",
+                        badgeFg: Color.info,
+                        badgeBg: Color.info.opacity(0.14)
+                    )
                 }
             }
-            .padding(.horizontal, 18)
-            .card()
+            .fixedSize(horizontal: false, vertical: true)
 
+            // 离线多人分声组件（大白话，无技术术语）
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("Pyannote 3.0 + 达摩院 CAM++ 中文声纹")
+                        Text("离线多人分声组件")
                             .font(.system(size: 15.5, weight: .semibold))
-                        Badge(text: "离线工坊必备", fg: Color.info, bg: Color.info.opacity(0.14))
                         if workshop.modelsReady {
                             Badge(text: "已就绪", fg: Color.ok, bg: Color.ok.opacity(0.15))
                         }
                     }
-                    Text("负责多人插话切分、提取你的声纹与熟人/陌生人（A/B/C）聚类，纯本地 Apache-2.0。")
+                    Text("导入录音文件时自动区分不同说话人；首次导入录音也会自动下载。")
                         .font(.system(size: 13)).foregroundStyle(Color.textTertiary)
                 }
                 Spacer()
@@ -256,12 +269,49 @@ private struct ModelsTab: View {
                         Button { workshop.downloadDiarizeModels() } label: {
                             Label("下载", systemImage: "arrow.down.circle")
                         }
-                        .buttonStyle(.borderedProminent).tint(Color.brand).clickable()
+                        .buttonStyle(.bordered).tint(Color.brand).clickable()
                     }
                 }
-                .frame(width: 168, alignment: .trailing)
+                .frame(width: 156, alignment: .trailing)
             }
             .padding(.horizontal, 18).padding(.vertical, 13)
+            .card()
+
+            // 其余模型档位折叠收纳（默认收起，减少小白选择负担）
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { showMoreModels.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: showMoreModels ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.textTertiary)
+                            .frame(width: 14)
+                        Text("更多模型档位（可选）")
+                            .font(.system(size: 14.5, weight: .medium))
+                            .foregroundStyle(Color.textSecondary)
+                        Text("Whisper Small / Base / Tiny")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Color.textTertiary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .clickable()
+
+                if showMoreModels {
+                    Divider()
+                    VStack(spacing: 0) {
+                        ForEach(Array(extraModels.enumerated()), id: \.element.id) { i, m in
+                            if i > 0 { Divider() }
+                            ModelRow(model: m)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
             .card()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -272,7 +322,83 @@ private struct ModelsTab: View {
     }
 }
 
+/// 主推双卡：标准推荐(Whisper Turbo) / 轻量快速(SenseVoice)
+private struct FeaturedModelCard: View {
+    @EnvironmentObject var engine: Engine
+    @EnvironmentObject var workshop: WorkshopEngine
+    let model: ModelItem
+    let badgeText: String
+    let badgeFg: Color
+    let badgeBg: Color
+
+    private var isSenseVoice: Bool { model.id == "sensevoice" }
+    private var isActive: Bool {
+        if isSenseVoice {
+            return workshop.activeAsrModelID == "sensevoice" && workshop.sensevoiceReady
+        }
+        return workshop.activeAsrModelID == model.id && model.state == .downloaded
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(model.name).font(.system(size: 17, weight: .bold))
+                Badge(text: badgeText, fg: badgeFg, bg: badgeBg)
+                if isActive { Badge(text: "使用中", fg: Color.ok, bg: Color.ok.opacity(0.15)) }
+                Spacer()
+                Text(model.sizeText)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Color.textTertiary)
+            }
+            Text(model.desc)
+                .font(.system(size: 13.5))
+                .foregroundStyle(Color.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            HStack {
+                Spacer()
+                ModelActionControl(model: model)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isActive ? Color.ok.opacity(0.55) : .clear, lineWidth: 1.5)
+        )
+    }
+}
+
 private struct ModelRow: View {
+    @EnvironmentObject var engine: Engine
+    @EnvironmentObject var workshop: WorkshopEngine
+    let model: ModelItem
+
+    private var isActive: Bool {
+        workshop.activeAsrModelID == model.id && model.state == .downloaded
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.name).font(.system(size: 15, weight: .semibold))
+                    if isActive { Badge(text: "使用中", fg: Color.ok, bg: Color.ok.opacity(0.15)) }
+                }
+                Text(model.desc).font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+            }
+            Spacer()
+            Text(model.sizeText).font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(Color.textTertiary).monospacedDigit()
+                .frame(width: 78, alignment: .trailing)
+            ModelActionControl(model: model).frame(width: 156, alignment: .trailing)
+        }
+        .padding(.vertical, 9)
+    }
+}
+
+private struct ModelActionControl: View {
     @EnvironmentObject var engine: Engine
     @EnvironmentObject var workshop: WorkshopEngine
     let model: ModelItem
@@ -286,25 +412,6 @@ private struct ModelRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(model.name).font(.system(size: 15.5, weight: .semibold))
-                    if model.recommended { Badge(text: "推荐", fg: Color.brand, bg: Color.brandSubtle) }
-                    if isActive { Badge(text: "使用中", fg: Color.ok, bg: Color.ok.opacity(0.15)) }
-                }
-                Text(model.desc).font(.system(size: 13)).foregroundStyle(Color.textTertiary)
-            }
-            Spacer()
-            Text(model.sizeText).font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Color.textTertiary).monospacedDigit()
-                .frame(width: 78, alignment: .trailing)
-            stateControl.frame(width: 168, alignment: .trailing)
-        }
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder private var stateControl: some View {
         if isSenseVoice {
             if workshop.sensevoiceDownloading {
                 HStack(spacing: 8) {
@@ -711,7 +818,7 @@ private struct SwitchRow: View {
 #Preview {
     @Previewable @StateObject var engine = Engine()
     @Previewable @StateObject var workshop = WorkshopEngine()
-    SettingsView(page: .constant(.settings))
+    SettingsView(page: .constant(.settings), tab: .constant(.models))
         .environmentObject(engine)
         .environmentObject(workshop)
         .frame(width: 1000, height: 700)

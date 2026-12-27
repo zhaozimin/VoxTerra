@@ -37,13 +37,15 @@ struct WorkshopView: View {
     @EnvironmentObject var engine: Engine
     @EnvironmentObject var workshop: WorkshopEngine
     @Binding var page: Page
+    @Binding var settingsTab: SettingsTab
     @State private var isDropTargeted = false
+    @State private var showAdvanced = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 14) {
                 headerAndDropZone
-                usbBindingCard
+                advancedOptionsCard
                 if workshop.isRunning || !workshop.lastError.isEmpty || !workshop.noticeBanner.isEmpty {
                     statusBannerCard
                 }
@@ -61,25 +63,18 @@ struct WorkshopView: View {
         .onChange(of: engine.vault) { _, v in workshop.attachVault(v) }
     }
 
-    // ── 1. 顶部拖拽与一键导入英雄区 ──
+    // ── 1. 顶部拖拽与一键导入区（小白极简：无专业黑话与复杂选项） ──
     private var headerAndDropZone: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
-                    Text("离线工坊")
+                    Text("导入录音转文字")
                         .font(.system(size: 25, weight: .bold))
-                    Text("全本地 · ¥0 API")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(Capsule().fill(Color.ok.opacity(0.14)))
-                        .foregroundStyle(Color.ok)
-                    Text(workshop.modelsReady ? "Pyannote + CAM++ 就绪" : "首次运行将自动下模型(~30MB)")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(Capsule().fill(Color.sunken))
-                        .foregroundStyle(Color.textSecondary)
-                    Button { page = .settings } label: {
-                        Text("识别模型：\(workshop.activeAsrDisplayName)")
+                    Button {
+                        settingsTab = .models
+                        page = .settings
+                    } label: {
+                        Text("当前模型：\(workshop.activeAsrDisplayName)")
                             .font(.system(size: 12.5, weight: .medium))
                             .padding(.horizontal, 9).padding(.vertical, 3)
                             .background(Capsule().fill(Color.info.opacity(0.14)))
@@ -88,25 +83,17 @@ struct WorkshopView: View {
                     .buttonStyle(.plain)
                     .clickable()
                 }
-                Text("拖入 16–20h MP3/MP4 或睡前插 U 盘：自动删空白、辨认「我 / 熟人 / A·B·C」、用白天实时日志锚定北京时间并合并进工作日志，润色交给次日早 8 点 Gemini 报告。")
+                Text("拖入 MP3、MP4、M4A、WAV 等录音文件，或点右侧按钮选择：自动跳过空白、区分不同说话人，并按时间写入对应日期的文字笔记。")
                     .font(.system(size: 14.5))
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 18) {
-                    Toggle("用白天实时日志锁死北京时间", isOn: $workshop.useLiveAnchor)
-                        .toggleStyle(.checkbox).font(.system(size: 13.5))
-                    Toggle("转完删手动拖入原件（U 盘缓冲副本始终自动清理）", isOn: $workshop.deleteSourceAfterCommit)
-                        .toggleStyle(.checkbox).font(.system(size: 13.5))
-                }
-                .padding(.top, 4)
             }
             Spacer(minLength: 12)
             VStack(spacing: 8) {
                 Button { workshop.pickFilesAndRun() } label: {
-                    Label("导入 MP3 / MP4 开始", systemImage: "waveform.badge.plus")
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(minWidth: 176)
+                    Label("选择录音文件", systemImage: "waveform.badge.plus")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .frame(minWidth: 168)
                 }
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
@@ -114,12 +101,12 @@ struct WorkshopView: View {
                 .disabled(workshop.isRunning)
                 .clickable()
 
-                Text("也可直接把录音文件拖进此卡片")
+                Text("也可直接把录音拖到这里")
                     .font(.system(size: 12.5))
                     .foregroundStyle(Color.textTertiary)
             }
         }
-        .padding(16)
+        .padding(18)
         .card()
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -140,61 +127,101 @@ struct WorkshopView: View {
         }
     }
 
-    // ── 2. 睡前插 U 盘自动导入条 ──
-    private var usbBindingCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "externaldrive.badge.checkmark")
-                .font(.system(size: 20))
-                .foregroundStyle(Color.brand)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("睡前 U 盘即插即导")
-                    .font(.system(size: 15.5, weight: .semibold))
-                Text("绑定录音笔卷名后，插盘自动高速拷到本地缓冲并开跑，1 分钟即可拔盘充电。")
-                    .font(.system(size: 13.5)).foregroundStyle(Color.textSecondary)
-            }
-            Spacer(minLength: 8)
-            Menu {
-                if workshop.mountedVolumes.isEmpty {
-                    Text("当前未检测到外接 U 盘 / 录音笔")
-                } else {
-                    ForEach(workshop.mountedVolumes, id: \.self) { vol in
-                        Button(vol) { workshop.boundVolumeName = vol }
-                    }
-                }
-                Divider()
-                Button("清除绑定") { workshop.boundVolumeName = "" }
+    // ── 2. U 盘自动导入与进阶设置（默认折叠，保持主界面清爽） ──
+    private var advancedOptionsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showAdvanced.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    Text(workshop.boundVolumeName.isEmpty ? "选择已插 U 盘…" : "已绑：\(workshop.boundVolumeName)")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(Color.appFg)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10.5, weight: .semibold))
+                HStack(spacing: 8) {
+                    Image(systemName: showAdvanced ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.textTertiary)
+                        .frame(width: 14)
+                    Text("进阶设置（U 盘插盘自动导入与校时）")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(Color.textSecondary)
+                    if !workshop.boundVolumeName.isEmpty {
+                        Text("已绑 U 盘：\(workshop.boundVolumeName)")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Capsule().fill(Color.ok.opacity(0.14)))
+                            .foregroundStyle(Color.ok)
+                    }
+                    Spacer()
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.sunken))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.hairline, lineWidth: 1))
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .menuStyle(.button)
             .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .clickable()
 
-            Toggle("插盘自动跑", isOn: $workshop.autoImportUSB)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .font(.system(size: 13.5))
+            if showAdvanced {
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "externaldrive.badge.checkmark")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Color.brand)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("录音笔 / U 盘插盘自动导入")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text("绑定卷名后，插盘自动拷到本地开始转写，转完自动清理缓冲副本。")
+                                .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        Menu {
+                            if workshop.mountedVolumes.isEmpty {
+                                Text("当前未检测到外接 U 盘 / 录音笔")
+                            } else {
+                                ForEach(workshop.mountedVolumes, id: \.self) { vol in
+                                    Button(vol) { workshop.boundVolumeName = vol }
+                                }
+                            }
+                            Divider()
+                            Button("清除绑定") { workshop.boundVolumeName = "" }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(workshop.boundVolumeName.isEmpty ? "选择已插 U 盘…" : "已绑：\(workshop.boundVolumeName)")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(Color.appFg)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Color.textTertiary)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.sunken))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.hairline, lineWidth: 1))
+                            .contentShape(Rectangle())
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .clickable()
 
-            Button("立即扫描") { workshop.scanBoundVolumeNow() }
-                .controlSize(.regular)
-                .disabled(workshop.boundVolumeName.isEmpty || workshop.isRunning)
-                .clickable()
+                        Toggle("插盘自动跑", isOn: $workshop.autoImportUSB)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .font(.system(size: 13.5))
+
+                        Button("立即扫描") { workshop.scanBoundVolumeNow() }
+                            .controlSize(.regular)
+                            .disabled(workshop.boundVolumeName.isEmpty || workshop.isRunning)
+                            .clickable()
+                    }
+                    Divider()
+                    HStack(spacing: 18) {
+                        Toggle("参考当天实时记录自动校准时间", isOn: $workshop.useLiveAnchor)
+                            .toggleStyle(.checkbox).font(.system(size: 13.5))
+                        Toggle("转完后删除手动导入的原录音文件", isOn: $workshop.deleteSourceAfterCommit)
+                            .toggleStyle(.checkbox).font(.system(size: 13.5))
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+            }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
         .card()
     }
 
@@ -283,7 +310,7 @@ struct WorkshopView: View {
                             Text(s.anchorLocked ? "实时锚点已锁死北京时间" : "元数据推算北京时间")
                                 .font(.system(size: 14, weight: .semibold))
                         }
-                        Text(s.anchorReason.isEmpty ? (s.sourceDeleted ? "原始大音频已按 D4 自动清理" : "就绪") : s.anchorReason)
+                        Text(s.anchorReason.isEmpty ? (s.sourceDeleted ? "转写完成并已清理缓冲文件" : "就绪") : s.anchorReason)
                             .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
                             .lineLimit(2)
                     }
@@ -307,9 +334,9 @@ struct WorkshopView: View {
                 Image(systemName: "waveform.and.person.filled")
                     .font(.system(size: 36))
                     .foregroundStyle(Color.brand)
-                Text("还没有离线批处理记录")
+                Text("还没有导入过录音")
                     .font(.system(size: 18, weight: .semibold))
-                Text("① 点右上角「导入 MP3 / MP4 开始」或绑定录音 U 盘 → ② 纯本地自动去空白、区分「我 / 熟人 / A·B·C」并合并到工作日志 → ③ 早起在这里听 3 秒切片输入姓名记住声纹。")
+                Text("点右上角「选择录音文件」或直接把音频拖进来，就会自动转成带时间与说话人标签的文字笔记；之后可在这里试听 3 秒片段给说话人备注姓名。")
                     .font(.system(size: 14.5))
                     .foregroundStyle(Color.textSecondary)
                     .multilineTextAlignment(.center)

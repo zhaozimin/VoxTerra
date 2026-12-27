@@ -14,8 +14,8 @@ SRC = os.path.join(PROJ, "voicelog")                       # 源码目录
 
 datas, binaries, hiddenimports = [], [], []
 
-# --- 重 ML 依赖:整包收集(hook 抓不全的 metallib / jit 模型 / yaml 超参) ---
-for pkg in ("mlx", "mlx_whisper", "speechbrain", "silero_vad", "sounddevice"):
+# --- 重 ML 依赖:整包收集(hook 抓不全的 metallib / jit 模型 / ONNX / PyAV FFmpeg / 拼音词表) ---
+for pkg in ("mlx", "mlx_whisper", "speechbrain", "silero_vad", "sounddevice", "sherpa_onnx", "av", "pypinyin"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hiddenimports += h
 
@@ -38,8 +38,15 @@ hiddenimports += [
     "objc", "AppKit", "Foundation", "PyObjCTools",  # rumps + 原生窗口
     "AVFoundation", "CoreMedia", "CoreAudio",       # 主动申请麦克风权限(_request_mic)
     "sklearn",                          # speechbrain 部分路径会用到
+    # v2.0 离线工坊单二进制子命令(--batch-worker)与声纹分离/中文纠偏全链路
+    "batch_worker", "transcribe_sensevoice", "text_polish",
+    "diarize", "diarize.models", "diarize.media_time", "diarize.align_merge",
+    "diarize.voiceprint_db", "diarize.pipeline", "diarize.writer",
+    "scipy.cluster.hierarchy", "scipy.spatial.distance",
 ]
 hiddenimports += collect_submodules("speechbrain")
+hiddenimports += collect_submodules("scipy.cluster")
+hiddenimports += collect_submodules("scipy.spatial")
 
 a = Analysis(
     [os.path.join(SRC, "voicelog_menubar.py")],
@@ -74,18 +81,18 @@ app = BUNDLE(
     name="VoiceLog.app",
     icon=os.path.join(SPEC_DIR, "VoiceLog.icns"),
     bundle_identifier="com.zhaozimin.voicelog",   # ID/磁盘名/数据目录保持 ASCII 稳定,绝不改
-    version="1.2",
+    version="2.0",
     info_plist={
         # 显示名用中文品牌「言壤」(访达/麦克风权限列表所见);磁盘 .app 名与 bundle id 仍 ASCII。
         "CFBundleName": "言壤",
         "CFBundleDisplayName": "言壤",
-        "CFBundleShortVersionString": "1.2",
-        "CFBundleVersion": "1.2",
+        "CFBundleShortVersionString": "2.0",
+        "CFBundleVersion": "2.0",
         "LSUIElement": True,                 # 菜单栏常驻,无 Dock 图标
         "NSAppSleepDisabled": True,          # 退出 App Nap:常驻前端闲置后点击即时响应(引擎侧另由 beginActivity 保活)
-        "LSMinimumSystemVersion": "13.0",
+        "LSMinimumSystemVersion": "14.0",
         "NSMicrophoneUsageDescription":
-            "言壤需要访问麦克风,在本机实时把你的语音转成文字日志;音频从不离开你的电脑。",
+            "言壤需要访问麦克风，用于在本机录制声纹样本或实时转写语音；音频从不离开你的电脑。",
         "NSHumanReadableCopyright": "© 2026 Zimin Zhao",
         "CFBundlePackageType": "APPL",
     },

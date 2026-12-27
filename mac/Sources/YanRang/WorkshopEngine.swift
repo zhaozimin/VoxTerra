@@ -97,7 +97,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var sensevoiceReady = false
     @Published var sensevoiceDownloading = false
     @Published var sensevoicePct = 0.0
-    @Published var activeAsrModelID = "sensevoice"   // "sensevoice" | "turbo" | "small" | "base" | "tiny"
+    @Published var activeAsrModelID = "turbo"        // "turbo" | "sensevoice" | "small" | "base" | "tiny"
     @Published var playingClipPath: String? = nil
 
     // —— 麦克风现场录制声纹状态（原生 AVAudioEngine 采集 + CAM++/ECAPA 一录双通） ——
@@ -131,28 +131,33 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var inboxDir: URL { dataDir.appendingPathComponent("inbox") }
     private var batchStateURL: URL { dataDir.appendingPathComponent("batch_state.json") }
 
-    var pythonExecutable: String {
+    /// 统一解析离线引擎可执行入口：
+    ///   ① 成品打包态(.app 内嵌 Contents/MacOS/VoiceLog) → 直接以 `--batch-worker` 调度，零外部 Python / 零脚本路径；
+    ///   ② 源码开发态 → 使用 VOICELOG_PYTHON 或 ~/voicelog-venv + 仓库内相对路径 voicelog/batch_worker.py。
+    private func resolveWorkerCommand(_ subargs: [String]) -> (exe: String, args: [String])? {
+        let fm = FileManager.default
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/VoiceLog").path
+        if fm.isExecutableFile(atPath: bundled) {
+            return (bundled, ["--batch-worker"] + subargs)
+        }
         let env = ProcessInfo.processInfo.environment
-        if let p = env["VOICELOG_PYTHON"], FileManager.default.isExecutableFile(atPath: p) { return p }
-        let venv = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("voicelog-venv/bin/python").path
-        if FileManager.default.isExecutableFile(atPath: venv) { return venv }
-        return "/usr/bin/python3"
-    }
-
-    var workerScriptPath: String {
-        let env = ProcessInfo.processInfo.environment
-        if let s = env["VOICELOG_BATCH_WORKER"], FileManager.default.fileExists(atPath: s) { return s }
-        let bundled = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Resources/voicelog/batch_worker.py").path
-        if FileManager.default.fileExists(atPath: bundled) { return bundled }
-        // 开发态：从 YanRang.app 向上一级找到 Recorder/voicelog/batch_worker.py
-        let sibling = Bundle.main.bundleURL
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("voicelog/batch_worker.py").path
-        if FileManager.default.fileExists(atPath: sibling) { return sibling }
-        return "/Volumes/GuangTou/10-当前项目/赵子民的官网/voxterra.zhaozimin/voxterra/Recorder/voicelog/batch_worker.py"
+        let py: String = {
+            if let p = env["VOICELOG_PYTHON"], fm.isExecutableFile(atPath: p) { return p }
+            let venv = fm.homeDirectoryForCurrentUser.appendingPathComponent("voicelog-venv/bin/python").path
+            if fm.isExecutableFile(atPath: venv) { return venv }
+            return "/usr/bin/python3"
+        }()
+        let script: String? = {
+            if let s = env["VOICELOG_BATCH_WORKER"], fm.fileExists(atPath: s) { return s }
+            let sibling = Bundle.main.bundleURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("voicelog/batch_worker.py").path
+            if fm.fileExists(atPath: sibling) { return sibling }
+            return nil
+        }()
+        guard let script else { return nil }
+        return (py, [script] + subargs)
     }
 
     var currentSession: BatchSessionSummary? {
@@ -228,7 +233,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         let chosen = readKey("asr_model") ?? readKey("model") ?? ""
         if chosen.contains("sensevoice") { activeAsrModelID = "sensevoice" }
-        else if chosen.contains("turbo") { activeAsrModelID = "turbo" }
+        else if chosen.contains("turbo") || chosen == "auto" { activeAsrModelID = "turbo" }
         else if chosen.contains("small") { activeAsrModelID = "small" }
         else if chosen.contains("base") { activeAsrModelID = "base" }
         else if chosen.contains("tiny") { activeAsrModelID = "tiny" }
@@ -236,8 +241,8 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     var activeAsrDisplayName: String {
         switch activeAsrModelID {
-        case "sensevoice": return "SenseVoice Small"
-        case "turbo": return "Whisper Turbo"
+        case "sensevoice": return "轻量快速（SenseVoice）"
+        case "turbo": return "标准推荐（Whisper Turbo）"
         case "small": return "Whisper Small"
         case "base": return "Whisper Base"
         case "tiny": return "Whisper Tiny"
@@ -247,12 +252,16 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func downloadSenseVoice(onDone: (() -> Void)? = nil) {
         guard !sensevoiceDownloading else { return }
+        guard let cmd = resolveWorkerCommand(["ensure-sensevoice"]) else {
+            lastError = "未找到内置离线引擎，请重新安装言壤。"
+            return
+        }
         sensevoiceDownloading = true
         sensevoicePct = 0.0
         lastError = ""
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: pythonExecutable)
-        p.arguments = [workerScriptPath, "ensure-sensevoice"]
+        p.executableURL = URL(fileURLWithPath: cmd.exe)
+        p.arguments = cmd.args
         let outPipe = Pipe(), errPipe = Pipe()
         p.standardOutput = outPipe
         p.standardError = errPipe
@@ -275,7 +284,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.checkModelsReady()
                 if proc.terminationStatus == 0 {
                     self.sensevoicePct = 1.0
-                    self.noticeBanner = "SenseVoice Small 中文旗舰模型已下载就绪，可点「使用」切换。"
+                    self.noticeBanner = "轻量快速模型已下载就绪，可点「使用」切换。"
                     onDone?()
                 } else if !errText.isEmpty {
                     self.lastError = errText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,17 +295,17 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func downloadDiarizeModels() {
-        noticeBanner = "正在下载 Pyannote 3.0 + 达摩院 CAM++ 声纹模型（约 30MB）…"
-        runQuickWorker([workerScriptPath, "ensure-models"]) { [weak self] ok, out in
+        noticeBanner = "正在下载离线多人分声组件（约 30 MB）…"
+        runQuickWorker(["ensure-models"]) { [weak self] ok, out in
             guard let self else { return }
             self.checkModelsReady()
-            if ok { self.noticeBanner = "说话人分离与 CAM++ 声纹模型已就绪。" }
+            if ok { self.noticeBanner = "离线多人分声组件已就绪。" }
             else { self.lastError = out }
         }
     }
 
     func selectAsrModel(_ id: String, engine: Engine) {
-        runQuickWorker([workerScriptPath, "set-model", id]) { [weak self] ok, err in
+        runQuickWorker(["set-model", id]) { [weak self] ok, err in
             guard let self else { return }
             if ok {
                 self.activeAsrModelID = id
@@ -305,7 +314,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 } else {
                     engine.refreshLocalModels(activeFilename: "sensevoice-small")
                 }
-                self.noticeBanner = "已切换识别模型为「\(self.activeAsrDisplayName)」。"
+                self.noticeBanner = "已切换语音模型为「\(self.activeAsrDisplayName)」。"
             } else {
                 self.lastError = err
             }
@@ -461,29 +470,29 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func startBatchRun(files: [URL], forceDeleteInboxCopy: Bool) {
         guard !isRunning else {
-            noticeBanner = "已有离线转写任务在运行，请等待当前任务完成。"
+            noticeBanner = "正在转写录音中，请等待当前任务完成。"
             return
         }
-        guard FileManager.default.fileExists(atPath: workerScriptPath) else {
-            lastError = "未找到离线引擎脚本：\(workerScriptPath)"
+        var subargs: [String] = []
+        if !vaultPath.isEmpty { subargs += ["--vault", vaultPath] }
+        subargs += ["run"] + files.map(\.path)
+        if forceDeleteInboxCopy || deleteSourceAfterCommit { subargs.append("--delete-source") }
+        if !useLiveAnchor { subargs.append("--no-anchor") }
+        subargs.append("--quiet")
+
+        guard let cmd = resolveWorkerCommand(subargs) else {
+            lastError = "未找到内置离线引擎，请重新安装言壤。"
             return
         }
         isRunning = true
         stage = "starting"
         progress = 0.02
-        detail = "正在拉起离线批处理子进程（共 \(files.count) 个文件）…"
+        detail = "正在准备转写（共 \(files.count) 个文件）…"
         lastError = ""
 
-        var args = [workerScriptPath]
-        if !vaultPath.isEmpty { args += ["--vault", vaultPath] }
-        args += ["run"] + files.map(\.path)
-        if forceDeleteInboxCopy || deleteSourceAfterCommit { args.append("--delete-source") }
-        if !useLiveAnchor { args.append("--no-anchor") }
-        args.append("--quiet")
-
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: pythonExecutable)
-        proc.arguments = args
+        proc.executableURL = URL(fileURLWithPath: cmd.exe)
+        proc.arguments = cmd.args
         let errPipe = Pipe()
         proc.standardError = errPipe
         proc.standardOutput = Pipe()
@@ -498,8 +507,8 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if p.terminationStatus == 0 {
                     self.stage = "done"
                     self.progress = 1.0
-                    self.detail = "离线转写与单文件融合已完成"
-                    self.noticeBanner = "离线批处理已完成！可在下方试听 3 秒片段给未知说话人命名，或直接让 Gemini 生成昨日工作报告。"
+                    self.detail = "录音转写完成，已写入当天笔记"
+                    self.noticeBanner = "转写完成！已自动合并到对应日期的笔记中，下方可试听片段并备注说话人姓名。"
                 } else if !errText.isEmpty {
                     self.lastError = errText.components(separatedBy: "\n").last ?? errText
                 } else {
@@ -671,14 +680,14 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func renameSpeaker(dateKey: String, fromID: String, toName: String, asSelf: Bool = false) {
         let clean = toName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        var args = [workerScriptPath]
-        if !vaultPath.isEmpty { args += ["--vault", vaultPath] }
-        args += ["rename", "--date", dateKey, "--from", fromID, "--to", clean]
-        if asSelf { args.append("--as-self") }
-        runQuickWorker(args) { [weak self] ok, err in
+        var subargs: [String] = []
+        if !vaultPath.isEmpty { subargs += ["--vault", vaultPath] }
+        subargs += ["rename", "--date", dateKey, "--from", fromID, "--to", clean]
+        if asSelf { subargs.append("--as-self") }
+        runQuickWorker(subargs) { [weak self] ok, err in
             guard let self else { return }
             if ok {
-                self.noticeBanner = "已将「\(fromID)」命名为「\(clean)」并写入本地声纹库，\(dateKey).md 全文已同步刷新。"
+                self.noticeBanner = asSelf ? "已归为「我」，\(dateKey).md 已同步更新。" : "已备注为「\(clean)」并记住 TA 的声音，\(dateKey).md 已刷新。"
                 self.reloadSessions()
                 self.refreshContacts()
             } else {
@@ -688,14 +697,14 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func toggleHideSpeaker(dateKey: String, speakerID: String, currentlyHidden: Bool) {
-        var args = [workerScriptPath]
-        if !vaultPath.isEmpty { args += ["--vault", vaultPath] }
-        args += ["hide", "--date", dateKey, "--speaker", speakerID]
-        if currentlyHidden { args.append("--unhide") }
-        runQuickWorker(args) { [weak self] ok, err in
+        var subargs: [String] = []
+        if !vaultPath.isEmpty { subargs += ["--vault", vaultPath] }
+        subargs += ["hide", "--date", dateKey, "--speaker", speakerID]
+        if currentlyHidden { subargs.append("--unhide") }
+        runQuickWorker(subargs) { [weak self] ok, err in
             guard let self else { return }
             if ok {
-                self.noticeBanner = currentlyHidden ? "已恢复该说话人在当日日志中的显示。" : "已将该路人/环境人声从当日日志中隐藏。"
+                self.noticeBanner = currentlyHidden ? "已恢复显示该说话人。" : "已隐藏该路人/环境人声。"
                 self.reloadSessions()
             } else {
                 self.lastError = err
@@ -707,7 +716,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     //  声纹名录管理（我 + 常联系人）
     // ========================================================================
     func refreshContacts() {
-        runQuickWorker([workerScriptPath, "speakers"]) { [weak self] ok, output in
+        runQuickWorker(["speakers"]) { [weak self] ok, output in
             guard let self, ok, let data = output.data(using: .utf8),
                   let list = try? JSONDecoder().decode([EnrolledSpeaker].self, from: data) else { return }
             self.contacts = list
@@ -716,15 +725,15 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func enrollSelfFromAudioPicker() {
         let panel = NSOpenPanel()
-        panel.title = "选择一段 15–30 秒清晰本人语音，注册 CAM++ 机主声纹"
+        panel.title = "选择一段 15–30 秒清晰本人语音，录入我的声音"
         panel.allowsMultipleSelection = false
         panel.canChooseFiles = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        noticeBanner = "正在提取本人 CAM++ 中文声纹特征…"
-        runQuickWorker([workerScriptPath, "enroll-self", url.path]) { [weak self] ok, out in
+        noticeBanner = "正在分析你的声音特征…"
+        runQuickWorker(["enroll-self", url.path]) { [weak self] ok, out in
             guard let self else { return }
             if ok {
-                self.noticeBanner = "机主「我」的 CAM++ 声纹已更新入库，后续离线录音将自动识别你的声音。"
+                self.noticeBanner = "已录入「我」的声音，后续录音将自动识别你本人。"
                 self.refreshContacts()
             } else {
                 self.lastError = out
@@ -796,20 +805,17 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     self.micRecorder = nil
                     self.micEnrollPhase = "extracting"
                     self.micEnrollLevel = 0.0
-                    var args = [self.workerScriptPath, "enroll-self", wavURL.path, "--name", targetName]
-                    if targetName == "我" { args.append("--sync-ecapa") }
-                    self.runQuickWorker(args) { [weak self] ok, out in
+                    var subargs = ["enroll-self", wavURL.path, "--name", targetName]
+                    if targetName == "我" { subargs.append("--sync-ecapa") }
+                    self.runQuickWorker(subargs) { [weak self] ok, out in
                         try? FileManager.default.removeItem(at: wavURL)
                         guard let self else { return }
                         self.micEnrolling = false
                         if ok {
                             if targetName == "我" {
-                                let synced = out.contains("\"ecapa_synced\": true")
-                                self.noticeBanner = synced
-                                    ? "录制完成：白天实时麦 + 夜间离线 CAM++ 机主声纹均已同步更新！"
-                                    : "录制完成：离线 CAM++ 机主声纹已更新入库！"
+                                self.noticeBanner = "录制完成：已记住你的声音，实时录音与导入录音均可自动识别！"
                             } else {
-                                self.noticeBanner = "录制完成：已记住「\(targetName)」的声纹，今后交谈将自动标出姓名。"
+                                self.noticeBanner = "录制完成：已记住「\(targetName)」的声音，今后交谈将自动标出姓名。"
                             }
                             self.refreshContacts()
                         } else {
@@ -847,13 +853,13 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func renameContact(id: String, to newName: String) {
         let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        runQuickWorker([workerScriptPath, "rename-contact", "--id", id, "--to", clean]) { [weak self] ok, err in
+        runQuickWorker(["rename-contact", "--id", id, "--to", clean]) { [weak self] ok, err in
             if ok { self?.refreshContacts() } else { self?.lastError = err }
         }
     }
 
     func deleteContact(id: String) {
-        runQuickWorker([workerScriptPath, "delete-speaker", "--id", id]) { [weak self] ok, err in
+        runQuickWorker(["delete-speaker", "--id", id]) { [weak self] ok, err in
             if ok { self?.refreshContacts() } else { self?.lastError = err }
         }
     }
@@ -864,12 +870,15 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    private func runQuickWorker(_ args: [String], completion: @escaping @MainActor (Bool, String) -> Void) {
-        let py = pythonExecutable
+    private func runQuickWorker(_ subargs: [String], completion: @escaping @MainActor (Bool, String) -> Void) {
+        guard let cmd = resolveWorkerCommand(subargs) else {
+            completion(false, "未找到内置离线引擎，请重新安装言壤。")
+            return
+        }
         Task.detached {
             let p = Process()
-            p.executableURL = URL(fileURLWithPath: py)
-            p.arguments = args
+            p.executableURL = URL(fileURLWithPath: cmd.exe)
+            p.arguments = cmd.args
             let outPipe = Pipe(), errPipe = Pipe()
             p.standardOutput = outPipe
             p.standardError = errPipe

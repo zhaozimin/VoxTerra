@@ -154,6 +154,14 @@ struct RootView: View {
         default: return .home
         }
     }()
+    @State private var settingsTab: SettingsTab = {
+        switch ProcessInfo.processInfo.environment["YANRANG_SETTINGS_TAB"] {
+        case "models": return .models
+        case "path": return .path
+        case "params": return .params
+        default: return .lang
+        }
+    }()
 
     var body: some View {
         // 全宽顶栏直接贴顶(y=0..48pt)：红绿灯下移对齐同一水平中线，六页胶囊用 ZStack 锁定在整个窗口正中央。
@@ -175,11 +183,11 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .home: HomeView()
+        case .home: HomeView(page: $page, settingsTab: $settingsTab)
         case .history: HistoryView()
-        case .workshop: WorkshopView(page: $page)
+        case .workshop: WorkshopView(page: $page, settingsTab: $settingsTab)
         case .contacts: ContactsVoiceView()
-        case .settings: SettingsView(page: $page)
+        case .settings: SettingsView(page: $page, tab: $settingsTab)
         case .about: AboutView()
         }
     }
@@ -394,13 +402,13 @@ private struct MicEnrollOverlay: View {
         EnrollCard(width: 470) {
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill").foregroundStyle(Color.brand)
-                Text(isSelf ? "麦克风朗读注册「我的声纹」" : "现场录制熟人声纹：\(workshop.micEnrollName)")
+                Text(isSelf ? "录入「我的声音」" : "录入「\(workshop.micEnrollName)」的声音")
                     .font(.system(size: 18, weight: .semibold))
             }
             Text(
                 isSelf
-                    ? "请用平时聊天的音量自然朗读下方文字（采集满 20 秒有效人声后自动完成，同时更新白天实时麦与夜间离线声纹，原始音频绝不落盘）："
-                    : "请让「\(workshop.micEnrollName)」用自然语速说几句话，采集满 \(Int(workshop.micEnrollTarget)) 秒有效人声即可记住 TA 的音色："
+                    ? "请用平时聊天的音量自然朗读下方文字（采集满 20 秒后自动完成，实时与导入录音都会记住你的声音，原始音频不留盘）："
+                    : "请让「\(workshop.micEnrollName)」用自然语速说几句话，采集满 \(Int(workshop.micEnrollTarget)) 秒即可记住 TA 的声音："
             )
             .font(.system(size: 14))
             .foregroundStyle(Color.textSecondary)
@@ -439,7 +447,7 @@ private struct MicEnrollOverlay: View {
                     .tint(Color.brand)
                 HStack {
                     Text(extracting
-                         ? "正在提取 CAM++ 中文声纹特征…"
+                         ? "正在保存声音特征…"
                          : String(format: "已采集有效人声 %.1f / %.0f 秒", workshop.micEnrollVoiced, workshop.micEnrollTarget))
                         .font(.system(size: 13.5)).monospacedDigit()
                         .foregroundStyle(extracting ? Color.brand : Color.textSecondary)
@@ -562,8 +570,10 @@ private struct EnrollOverlay: View {
 
 #Preview("首页") {
     @Previewable @StateObject var engine = Engine()
-    HomeView()
+    @Previewable @StateObject var workshop = WorkshopEngine()
+    HomeView(page: .constant(.home), settingsTab: .constant(.lang))
         .environmentObject(engine)
+        .environmentObject(workshop)
         .frame(width: 1000, height: 700)
 }
 

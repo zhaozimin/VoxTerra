@@ -403,11 +403,83 @@ def iter_audio_windows(
 
 
 def extract_audio_slice(path: Path | str, start_sec: float, end_sec: float, sr: int = SR) -> np.ndarray:
-    """精确抽取原文件中指定时间段的 16kHz 单声道 float32（供切片保存与按需转写）。"""
-    dur = max(0.1, float(end_sec) - float(start_sec))
+    """精确抽取原文件中指定时间段的 16kHz 单声道 float32（供切片保存与按需转写）。
+    优先使用内嵌 PyAV(自带 FFmpeg 库，用户无需安装系统 ffmpeg)；仅当 PyAV 异常且系统存在 ffmpeg 时兜底。"""
+    s0 = max(0.0, float(start_sec))
+    dur = max(0.1, float(end_sec) - s0)
+    e0 = s0 + dur
+
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            audio_streams = [s for s in container.streams if s.type == "audio"]
+            if not audio_streams:
+                return np.zeros(0, dtype=np.float32)
+            stream = audio_streams[0]
+            tb = float(stream.time_base) if stream.time_base is not None else 0.0
+            in_sr = float(stream.rate or sr)
+
+            # 向前多回退 0.6s 执行关键帧/包定位，确保 VBR MP3/AAC 不会漏掉切片起首
+            seek_sec = max(0.0, s0 - 0.6)
+            if seek_sec > 0.0:
+                try:
+                    container.seek(int(seek_sec * av.time_base), backward=True, any_frame=False)
+                except Exception:
+                    container.seek(0)
+
+            resampler = av.audio.resampler.AudioResampler(format="fltp", layout="mono", rate=sr)
+            pieces: list[np.ndarray] = []
+            cursor_sec = seek_sec
+
+            for frame in container.decode(stream):
+                if frame.pts is not None and tb > 0:
+                    f_start = float(frame.pts) * tb
+                else:
+                    f_start = cursor_sec
+                f_dur = (frame.samples / in_sr) if frame.samples else 0.0
+                f_end = f_start + f_dur
+                cursor_sec = f_end
+
+                if f_end <= s0:
+                    continue
+                if f_start >= e0 + 0.05:
+                    break
+
+                for rf in resampler.resample(frame):
+                    arr = rf.to_ndarray().reshape(-1).astype(np.float32, copy=False)
+                    if arr.size == 0:
+                        continue
+                    rf_dur = arr.size / float(sr)
+                    rf_start = f_start
+                    rf_end = rf_start + rf_dur
+                    lo = max(0, int(round((s0 - rf_start) * sr))) if rf_start < s0 else 0
+                    hi = min(arr.size, int(round((e0 - rf_start) * sr))) if rf_end > e0 else arr.size
+                    if hi > lo:
+                        pieces.append(arr[lo:hi].copy())
+
+            for rf in resampler.resample(None):
+                arr = rf.to_ndarray().reshape(-1).astype(np.float32, copy=False)
+                if arr.size:
+                    pieces.append(arr.copy())
+
+            if not pieces:
+                return np.zeros(0, dtype=np.float32)
+            merged = np.concatenate(pieces)
+            max_samples = int(round(dur * sr)) + int(0.05 * sr)
+            if merged.size > max_samples:
+                merged = merged[:max_samples]
+            return merged.astype(np.float32, copy=False)
+    except Exception:
+        pass
+
+    import shutil
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        raise RuntimeError("音频解码失败，请确认文件格式有效未损坏")
     cmd = [
-        "ffmpeg", "-v", "error",
-        "-ss", f"{max(0.0, start_sec):.3f}",
+        ff, "-v", "error",
+        "-ss", f"{s0:.3f}",
         "-t", f"{dur:.3f}",
         "-i", str(path),
         "-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1",

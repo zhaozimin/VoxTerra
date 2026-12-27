@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 datetime/zoneinfo/re/json/subprocess/os/pathlib；可选调用系统 ffprobe 读取 MP4/MP3 容器元数据
+[INPUT]: 依赖标准库 datetime/zoneinfo/re/json/subprocess/os/pathlib；优先使用内嵌 PyAV(av) 读取 MP4/MP3/M4A 容器元数据，系统 ffprobe 仅作兜底
 [OUTPUT]: 对外提供 TimeResolution、parse_filename_time / probe_media_metadata / resolve_media_time / epoch_to_bj
 [POS]: voicelog/diarize 的「四级真实北京时间推断器」，解决录音笔时钟漂移、FAT32 mtime 为结束时间、UTC 偏移及跨午夜拆日问题
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -115,7 +115,43 @@ def _parse_iso_timestamp(raw: str, default_tz: ZoneInfo) -> tuple[float | None, 
 
 
 def probe_media_metadata(path: Path | str) -> dict[str, Any]:
-    """P2：调用 ffprobe 提取媒体时长与容器创建时间标签。"""
+    """P2：优先通过内嵌 PyAV(libavformat) 提取媒体时长与容器创建时间，无需外部 ffprobe；缺失时回退 ffprobe。"""
+    try:
+        import av
+
+        with av.open(str(path)) as container:
+            tags = dict(container.metadata or {})
+            for stream in container.streams:
+                for k, v in (stream.metadata or {}).items():
+                    tags.setdefault(k, v)
+            lower_tags = {k.lower(): str(v) for k, v in tags.items() if v is not None}
+
+            duration = None
+            if container.duration is not None and container.duration > 0:
+                duration = float(container.duration) / float(av.time_base)
+            else:
+                for stream in container.streams:
+                    if stream.type == "audio" and stream.duration is not None and stream.time_base is not None:
+                        d = float(stream.duration * stream.time_base)
+                        if d > 0:
+                            duration = d
+                            break
+
+            creation_raw = (
+                lower_tags.get("creation_time")
+                or lower_tags.get("com.apple.quicktime.creationdate")
+                or lower_tags.get("tdrc")
+                or lower_tags.get("date")
+                or ""
+            )
+            return {
+                "duration_sec": duration,
+                "creation_raw": creation_raw,
+                "tags": lower_tags,
+            }
+    except Exception:
+        pass
+
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return {}

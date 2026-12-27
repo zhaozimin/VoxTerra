@@ -142,12 +142,12 @@ final class Engine: ObservableObject {
 
     let version = "2.0"
 
-    // 五张识别模型卡（SenseVoice 中文旗舰置顶 + 四档 Whisper MLX）；state 由 syncModels() 依本地目录+状态派生。
+    // 识别模型清单：标准推荐(Whisper Turbo) + 轻量快速(SenseVoice) + 其余三档(折叠)；state 由 syncModels() 派生。
     @Published var models: [ModelItem] = [
-        .init(id: "sensevoice", name: "SenseVoice Small", filename: "sensevoice-small",
-              sizeText: "≈ 230 MB", desc: "达摩院中文旗舰：中文更准、彻底零幻觉、速度 5×（配合 Gemini 润色推荐）", recommended: true, state: .notDownloaded),
         .init(id: "turbo", name: "Whisper Turbo", filename: "whisper-mlx-turbo",
-              sizeText: "≈ 1.5 GB", desc: "中英密集术语强，支持提示词偏置", recommended: false, state: .notDownloaded),
+              sizeText: "≈ 1.5 GB", desc: "中英混说最准、自带标点，日常记录与专业内容首选", recommended: true, state: .notDownloaded),
+        .init(id: "sensevoice", name: "SenseVoice", filename: "sensevoice-small",
+              sizeText: "≈ 230 MB", desc: "体积小下载快、纯中文极速，节省空间首选", recommended: false, state: .notDownloaded),
         .init(id: "small", name: "Whisper Small", filename: "whisper-mlx-small",
               sizeText: "≈ 480 MB", desc: "速度与准确度均衡", recommended: false, state: .notDownloaded),
         .init(id: "base",  name: "Whisper Base",  filename: "whisper-mlx-base",

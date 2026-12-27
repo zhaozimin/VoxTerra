@@ -7,14 +7,12 @@
 
 ## 成员清单
 - `macos/`: macOS 打包子模块(已可用)。PyInstaller → 签名 → 公证 → `.dmg`。
-  - `VoiceLog.spec`: PyInstaller 配置。收集 mlx/torch/speechbrain/silero/sounddevice；arm64；
-    BUNDLE 设 LSUIElement(无 Dock)+麦克风用途串+bundle id `com.zhaozimin.voicelog`+`NSAppSleepDisabled`(退 App Nap,
-    闲置后点击即时响应——此 plist 是生产版 App 的唯一真相源,build-app.sh 仅改 CFBundleExecutable/删 LSUIElement,故必须写在这)。
+  - `VoiceLog.spec`: PyInstaller v2.0 配置。收集 mlx/torch/speechbrain/silero/sounddevice/sherpa_onnx/av/pypinyin 与 scipy/diarize/batch_worker/transcribe_sensevoice/text_polish 全模块；arm64，单二进制同时承载实时引擎与 `--batch-worker` 离线工坊；BUNDLE 设 bundle id `com.zhaozimin.voicelog`、`LSMinimumSystemVersion=14.0`、`NSAppSleepDisabled` 与麦克风用途串。
   - `entitlements.plist`: 硬化运行时豁免(allow-jit / allow-unsigned-executable-memory /
     disable-library-validation / audio-input)——公证强制开硬化运行时,而 Python/torch/mlx 需这些豁免才不崩。
   - `build.sh`: 一键 构建→由内向外深签(先 dylib/so 再 .app)→校验→打 DMG。需 Developer ID 证书在钥匙串。
   - `build-app.sh`: **完整 App 统一构建(V1)**。以 PyInstaller 的 VoiceLog.app(引擎+运行时)为底座,嫁接 `../../mac` 的 SwiftUI 可执行 YanRang+dylib+资源,主入口改 YanRang(它拉起同包内引擎 Contents/MacOS/VoiceLog, headless),去 LSUIElement→由内向外深签→DMG「言壤-<ver>.dmg」。前置:先跑 build.sh 的 PyInstaller 步骤生成 dist/VoiceLog.app。
-  - `notarize.sh`: notarytool 提交公证(App+DMG)→stapler 装订(离线可验)。需 Apple ID 专用密码。
+  - `notarize.sh`: notarytool 提交公证(App + 统一命名的 `言壤-<ver>.dmg`)→stapler 装订(离线可验)。需 Apple ID 专用密码或钥匙串 profile。
   - `make_icon.py`: 读 `voicelog/assets/logo_src.png`(3D 彩色母版)→ 裁满铺圆角(Apple squircle)→ 一气产 `VoiceLog_iconmaster.png` + `VoiceLog.iconset/*` + iconutil 出 `VoiceLog.icns`。管线已由「白 logo 合成深色底」反转为「成品母版裁圆角」。
   - `VoiceLog.icns`: App/Dock/Finder/DMG 图标(make_icon.py 产物,提交入库供构建直接用)。
 - `windows/`: Windows 实验版(**Beta 已发布**,经 CI 构建发 Release;未签名,首启 SmartScreen 需放行)。入口 `voicelog/voicelog_win.py`。

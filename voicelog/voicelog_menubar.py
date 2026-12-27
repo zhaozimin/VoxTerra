@@ -19,6 +19,17 @@ VoiceLog · macOS 菜单栏实时语音日志
 import os
 import re
 import sys
+
+# ---------------- 成品单二进制分发：--batch-worker 直达离线工坊，零重型实时导入 ----------------
+# 打包版 SwiftUI 前端直接调用 `Contents/MacOS/VoiceLog --batch-worker <子命令>`，
+# 复用同一内嵌 Python 运行时(含 PyAV / sherpa-onnx / mlx-whisper / pypinyin)，用户电脑零环境依赖。
+if len(sys.argv) >= 2 and sys.argv[1] == "--batch-worker":
+    _here = os.path.dirname(os.path.abspath(__file__))
+    if _here not in sys.path:
+        sys.path.insert(0, _here)
+    import batch_worker
+    sys.exit(batch_worker.main(sys.argv[2:]))
+
 import time
 import zlib
 import queue
@@ -64,7 +75,7 @@ from settings_ui import SettingsWindow
 # 故配置/日志/声纹必须落在用户可写区。两种形态：
 #   · 打包(.app)：资源在 bundle(_MEIPASS)，数据在 ~/Library/Application Support/VoiceLog
 #   · 源码(开发)：资源与数据都在代码旁——保持旧行为，现有 launchd 部署零改动
-VERSION = "1.2"
+VERSION = "2.0"
 
 FROZEN = getattr(sys, "frozen", False)
 RES = Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parent

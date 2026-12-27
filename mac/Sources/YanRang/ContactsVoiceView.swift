@@ -36,40 +36,33 @@ struct ContactsVoiceView: View {
                             .background(RoundedRectangle(cornerRadius: 12).fill(Color.brandSubtle))
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 8) {
-                                Text("我的声纹（白天实时 + 夜间离线通用）")
+                                Text("我的声音")
                                     .font(.system(size: 18, weight: .bold))
                                 if let me = selfRecord, me.sample_count > 0 {
-                                    Text("CAM++ 已就绪 · \(me.sample_count) 条样本")
+                                    Text("已录入 · \(me.sample_count) 条样本")
                                         .font(.system(size: 12.5, weight: .semibold))
                                         .padding(.horizontal, 9).padding(.vertical, 3)
                                         .background(Capsule().fill(Color.ok.opacity(0.14)))
                                         .foregroundStyle(Color.ok)
                                 } else {
-                                    Text("待升级离线 CAM++ 声纹")
+                                    Text("未录入")
                                         .font(.system(size: 12.5, weight: .semibold))
                                         .padding(.horizontal, 9).padding(.vertical, 3)
                                         .background(Capsule().fill(Color.warn.opacity(0.15)))
                                         .foregroundStyle(Color.warn)
                                 }
                             }
-                            if selfRecord == nil && engine.enrolled {
-                                Text("你在「设置」里已有旧版实时声纹（ECAPA，192维），离线多人分离升级为精度更高的达摩院 CAM++（512维），两者无法换算。点右侧麦克风朗读 20 秒，即可一次同步实时与离线两套声纹，无需上传文件。")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Color.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } else {
-                                Text("直接用本机麦克风朗读 20 秒即可同时更新白天实时麦与夜间离线 MP3 的「我」声纹；也可在离线工坊里点「这是我」一键补录。")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(Color.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                            Text("用麦克风朗读 20 秒让言壤记住你的声音：实时录音会自动过滤旁人与视频外放，导入录音也会自动把你的话标成「我」。")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 10)
                         VStack(alignment: .trailing, spacing: 7) {
                             Button { workshop.startMicEnroll(name: "我", seconds: 20) } label: {
-                                Label(selfRecord == nil ? "麦克风朗读 20 秒注册" : "重新麦克风录制 20 秒", systemImage: "mic.fill")
+                                Label(selfRecord == nil ? "开始录制（20 秒）" : "重新录制（20 秒）", systemImage: "mic.fill")
                                     .font(.system(size: 14, weight: .medium))
-                                    .frame(minWidth: 180)
+                                    .frame(minWidth: 168)
                             }
                             .controlSize(.large)
                             .buttonStyle(.borderedProminent)
@@ -77,7 +70,7 @@ struct ContactsVoiceView: View {
                             .disabled(workshop.micEnrolling)
                             .clickable()
 
-                            Button("或者从已有音频文件导入…") { workshop.enrollSelfFromAudioPicker() }
+                            Button("或者从音频文件导入…") { workshop.enrollSelfFromAudioPicker() }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color.textSecondary)

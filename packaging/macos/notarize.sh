@@ -22,7 +22,7 @@ DIST="$PROJ/dist"
 APP="$DIST/VoiceLog.app"
 SUFFIX=""
 [ -n "${VOICELOG_BUNDLE_MODEL:-}" ] && SUFFIX="-offline"   # 与 build.sh 命名一致
-DMG="$DIST/VoiceLog-$VER$SUFFIX.dmg"
+DMG="$DIST/言壤-$VER$SUFFIX.dmg"
 ZIP="$DIST/VoiceLog.zip"
 
 [ -d "$APP" ] || { echo "!! 未找到 $APP,请先运行 build.sh"; exit 1; }
@@ -50,7 +50,7 @@ xcrun stapler staple "$APP"
 echo "==> [3/5] 用已装订的 App 重建 DMG"
 rm -f "$DMG"
 STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/"
+cp -R "$APP" "$STAGE/言壤.app"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname "言壤 $VER" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 rm -rf "$STAGE"
