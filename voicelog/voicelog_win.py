@@ -38,7 +38,7 @@ import pystray
 from silero_vad import load_silero_vad, VADIterator
 
 from speaker import SpeakerGate
-from transcribe_fw import FasterWhisper, DEFAULT_MODEL
+from transcribe_fw import FasterWhisper
 from model_fetch import model_ready, model_status_key, download_model, WIN_MODEL_URL
 import update_check
 import auto_update
@@ -312,7 +312,7 @@ class Recorder(threading.Thread):
                 except queue.Empty:
                     # 队列空:用心跳辨真假死。回调停摆超时=设备掉线,主动重开流。
                     if time.monotonic() - self._last_audio > NO_AUDIO_TIMEOUT_SEC and not self.muted:
-                        raise RuntimeError("audio device stalled (no callbacks)")
+                        raise RuntimeError("audio device stalled (no callbacks)") from None
                     continue
                 preroll.append(x)
                 flag = vad_iter(x, return_seconds=False)

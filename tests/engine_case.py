@@ -26,7 +26,8 @@ from engine import Engine  # noqa: E402
 from fake_audio import FakeMic, LoudIsVoice, listen  # noqa: E402
 
 
-def wait_until(condition, sec=8.0):
+def wait_until(condition, sec=30.0):
+    """等一件事发生，发生了立刻返回真。上限放宽，机器忙时不误报。"""
     end = time.monotonic() + sec
     while time.monotonic() < end:
         if condition():

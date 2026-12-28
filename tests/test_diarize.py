@@ -2,20 +2,21 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 标准库 unittest/tempfile/datetime/types；被测模块 voicelog/diarize/* 与 voicelog/batch_worker
-[OUTPUT]: 可执行测试套件——覆盖四级北京时间推断、实时锚点 RANSAC 锁定、重叠区 1:1/1:N/N:1 智能融合、
-          声纹库多样本匹配与 AHC 聚类、语音压缩映射、单文件幂等渲染、改名回写、跨午夜重算及 D4 删除安全门禁
-[POS]: tests/ 的言壤 v2.0 离线批处理行为锚点测试；纯逻辑不触网、不加载重模型，秒级跑完
+[OUTPUT]: 可执行测试套件——覆盖录音时刻推断、时钟锁定、重叠区合并、声纹匹配与聚类、句段几何、笔记渲染与改名、跨午夜重算
+[POS]: tests/ 的离线转写纯逻辑测试；不触网，不加载模型
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
 
 import datetime as dt
+import os
 import random
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -65,6 +66,12 @@ BJ = ZoneInfo("Asia/Shanghai")
 
 def _bj_epoch(y: int, mo: int, d: int, hh: int, mm: int, ss: int = 0) -> float:
     return dt.datetime(y, mo, d, hh, mm, ss, tzinfo=BJ).timestamp()
+
+
+def setUpModule():
+    """写回要在数据目录里拿锁，换成临时目录，不碰本机的真实数据。"""
+    data = unittest.enterModuleContext(tempfile.TemporaryDirectory())
+    unittest.enterModuleContext(mock.patch.dict(os.environ, {"VOICELOG_DATA_DIR": data}))
 
 
 class TestMediaTime(unittest.TestCase):

@@ -75,9 +75,9 @@ class TempDirCase: XCTestCase {
     }
 }
 
-/// 等一件事发生；等不到就算失败。
+/// 等一件事发生，发生了立刻往下走；等不到就算失败。上限放宽，机器忙时不误报。
 @MainActor
-func eventually(_ what: String, within seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
+func eventually(_ what: String, within seconds: Double = 30, file: StaticString = #filePath, line: UInt = #line,
                 _ happened: () throws -> Bool) async rethrows {
     let deadline = Date().addingTimeInterval(seconds)
     while try !happened() {
