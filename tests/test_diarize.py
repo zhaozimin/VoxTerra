@@ -435,13 +435,13 @@ class TestCompactionAndWriterLifecycle(unittest.TestCase):
             self.assertNotIn(fid, load_session(vault, "2026-12-25")["files"])
 
     def test_replace_and_junk_parity(self):
-        from text_polish import apply_replace_rules, apply_terms, is_junk, polish_transcript
+        from text_polish import apply_replace_rules, apply_terms, clean_transcript, polish_transcript
 
         rules = {"webcoding": "vibe-Coding", "Cloud": "Claude", "延绕": "言壤"}
         self.assertEqual(apply_replace_rules("用 web-coding 写 延绕 和 iCloud", rules), "用 vibe-Coding 写 言壤 和 iCloud")
-        self.assertTrue(is_junk("谢谢观看"))
-        self.assertTrue(is_junk("慢慢慢慢慢慢慢慢"))
-        self.assertFalse(is_junk("今天把离线引擎跑通了"))
+        self.assertEqual(clean_transcript("谢谢观看"), "")
+        self.assertEqual(clean_transcript("慢慢慢慢慢慢慢慢"), "")
+        self.assertEqual(clean_transcript("今天把离线引擎跑通了"), "今天把离线引擎跑通了")
 
         # 专有名称关键词（单写词条）：2字严格同音 + ≥3字平翘舌/前后鼻音 + ASCII 大小写/连字符归一
         terms = ["言壤", "声纹", "赵子民", "柳比歇夫", "Obsidian", "Claude Code", "Claude", "MCP", "AI"]

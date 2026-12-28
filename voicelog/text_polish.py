@@ -5,7 +5,7 @@
 [OUTPUT]: 对外提供 clean_rules / clean_terms / ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript /
           norm_text / is_looped / is_junk / clean_transcript
 [POS]: voicelog 唯一的转写后处理真相源，被实时记录(recorder)与离线转写(diarize/pipeline)共用；asr 借用 norm_text 比较两次识别。
-       先判废(复读、字幕水印、只剩标点)，再做「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」。
+       先剪掉识别器凭空写出的部分(字幕水印、复读)，剩下的再做「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
@@ -203,9 +203,9 @@ def polish_transcript(
     return out
 
 
-# ---------------- 判废：识别器在静音与噪声上凭空写出的内容 ----------------
-# 字幕水印很长、几乎不会真的说出口，句中出现它的开头即判废(识别可能在半句上停下)；
-# 短套话真有人会说，只在整句恰好等于它时判废。
+# ---------------- 识别器在静音与噪声上凭空写出的内容 ----------------
+# 它们常常接在真话后面。字幕水印与一个字的复读认得准，只剪掉那一截，剩下的话照留；
+# 短套话真有人会说，只在整句恰好等于它时才判废。
 _WATERMARKS = (
     "优优独播剧场YoYo Television Series Exclusive",
     "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
@@ -228,22 +228,31 @@ def norm_text(s: str) -> str:
     return "".join(ch.lower() for ch in s or "" if ch.isalnum())
 
 
-_WATERMARKS_N = tuple(norm_text(s)[:10] for s in _WATERMARKS)
-_CREDIT_RE = re.compile(r"\W*(?:中文)?字幕志愿者\s+\w{2,4}\W*")         # 「字幕志愿者 某某」，姓名每次不同
+def _loosely(watermark: str) -> str:
+    """水印 → 正则。标点与空白可有可无；露出前 10 个字就算，后面的有多少剪多少(识别可能在半句上停下)。"""
+    chars = [re.escape(ch) for ch in norm_text(watermark)]
+    rest = ""
+    for ch in reversed(chars[10:]):
+        rest = rf"(?:\W*{ch}{rest})?"
+    return r"\W*".join(chars[:10]) + rest + r"[\s。，.,！!]*"
+
+
+_MADE_UP_RE = re.compile("|".join([
+    *map(_loosely, _WATERMARKS),
+    r"(?:中文)?字幕志愿者\s+\w{2,4}\W*$",         # 姓名每次不同
+    r"([^\W\d])(?:\W*\1){7,}",                   # 一个字连说 8 次以上；「慢慢慢慢慢」是正常强调，一亿写出来就有 8 个 0
+]), re.IGNORECASE)
 _STOCK_PHRASES_N = frozenset(norm_text(s) for s in _STOCK_PHRASES)
 
 
 def is_looped(text: str) -> bool:
-    """识别器锁进自我复读(「慢慢慢…」、整句重复几十遍)。内容不可枚举，只能看文本自身的结构：
-      · 同一个字连续 8 次以上(留出「慢慢慢慢慢」这种正常强调；数字除外，一亿写出来就有 8 个 0)；
+    """识别器锁进自我复读(整句重复几十遍)。内容不可枚举，只能看文本自身的结构：
       · 12 个词以上而不同的词不到四分之一。汉字按字计，英文按单词计：字母只有 26 个，按字母计会把正常长句误判成复读；
       · 30 字以上且 zlib 压缩比超过 3(自然语言约 1.2~2.5)。"""
-    n = norm_text(text)
-    if re.search(r"(\D)\1{7,}", n):
-        return True
     tokens = _TOKEN_RE.findall((text or "").lower())
     if len(tokens) >= 12 and len(set(tokens)) / len(tokens) < 0.25:
         return True
+    n = norm_text(text)
     if len(n) >= 30:
         raw = n.encode("utf-8")
         return len(raw) / len(zlib.compress(raw)) > 3.0
@@ -251,11 +260,9 @@ def is_looped(text: str) -> bool:
 
 
 def is_junk(text: str, extra_phrases: Iterable[str] | None = None) -> bool:
-    """这句转写是否应丢弃：只剩标点、复读、字幕水印，或命中用户自填的套话(8 字以上按包含判断)。"""
+    """这句转写是否应丢弃：只剩标点、复读、套话，或命中用户自填的套话(8 字以上按包含判断)。"""
     n = norm_text(text)
-    if not n or is_looped(text):
-        return True
-    if n in _STOCK_PHRASES_N or any(w in n for w in _WATERMARKS_N) or _CREDIT_RE.fullmatch(text):
+    if not n or n in _STOCK_PHRASES_N or is_looped(text):
         return True
     for raw in extra_phrases or ():
         p = norm_text(str(raw))
@@ -271,7 +278,8 @@ def clean_transcript(
     drop_phrases: Iterable[str] | None = None,
 ) -> str:
     """识别器的原始输出 → 可以写进笔记的一句；该丢弃的返回空串。实时与离线都从这里过，结果一致。"""
-    if is_junk(raw, drop_phrases):
+    said = _MADE_UP_RE.sub("", raw or "")
+    if is_junk(said, drop_phrases):
         return ""
-    text = polish_transcript(raw, rules, terms).strip()
+    text = polish_transcript(said, rules, terms).strip()
     return text if norm_text(text) else ""              # 纠错表可以把一句话整个替换成空

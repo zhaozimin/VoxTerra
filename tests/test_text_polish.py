@@ -14,7 +14,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "voicelog"))
 
-from text_polish import apply_replace_rules, apply_terms, clean_rules, clean_terms, is_junk, is_looped  # noqa: E402
+from text_polish import (  # noqa: E402
+    apply_replace_rules,
+    apply_terms,
+    clean_rules,
+    clean_terms,
+    clean_transcript,
+    is_junk,
+    is_looped,
+)
 
 
 class TestJunk(unittest.TestCase):
@@ -35,17 +43,28 @@ class TestJunk(unittest.TestCase):
             "3.14",
         ):
             with self.subTest(text=text):
-                self.assertFalse(is_junk(text))
+                self.assertEqual(clean_transcript(text), text)
 
     def test_noise_is_dropped(self):
         for text in (
             "", "。。。", "……", "慢慢慢慢慢慢慢慢慢慢", "谢谢观看", "谢谢大家！", "Thank you for watching.",
-            "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "好，字幕由Amara.org社区提供",
+            "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "字幕由Amara.org社区提供", "最 " * 9,
             "请不吝点赞 订阅 转发 打赏支持明镜与点点\ufffd", "字幕志愿者 李宗盛", "明镜需要您的支持 欢迎订阅明镜。",
             "我们走吧" * 12, "the the the the the the the the the the the the",
         ):
             with self.subTest(text=text):
-                self.assertTrue(is_junk(text))
+                self.assertEqual(clean_transcript(text), "")
+
+    def test_words_next_to_a_made_up_part_are_kept(self):
+        for raw, kept in {
+            "明天下午三点之前发给我。请不吝点赞 订阅 转发 打赏支持明镜与点点栏目": "明天下午三点之前发给我。",
+            "好，字幕由Amara.org社区提供。": "好，",
+            "本字幕由观众提供 我们开始吧": "我们开始吧",
+            "先去看场地 中文字幕志愿者 李宗盛": "先去看场地",
+            "先去看场地，然后慢慢慢慢慢慢慢慢慢慢": "先去看场地，然后",
+        }.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(clean_transcript(raw), kept)
 
     def test_user_phrases(self):
         self.assertTrue(is_junk("点个关注", ["点个关注"]))
