@@ -29,7 +29,7 @@ SwiftUI 界面在 `../mac/`。它经 `bridge.py` 与实时引擎往来，经命�
 - `model_center.py`: 识别模型的下载、切换、删除，进度写进引擎状态。
 
 ### 两个进程共用
-- `asr.py`: 识别的唯一入口。解析配置里的模型写法，按模型目录选 Whisper(MLX) 或 SenseVoice(ONNX)，识破念提示词的结果。
+- `asr.py`: 识别的唯一入口。解析配置里的模型写法，按模型目录选 Whisper(MLX) 或 SenseVoice(ONNX)，不采用没听清的和念提示词的结果。
 - `transcribe_sensevoice.py`: SenseVoice-Small 的下载、就绪判定与识别。
 - `text_polish.py`: 识别结果的清洗。剪掉凭空写出的部分，再纠正错词与专名。
 - `day_note.py`: 当天笔记的行格式与唯一写入口，持有跨进程的笔记锁。外置盘离线时写备用笔记，接回后并回。
