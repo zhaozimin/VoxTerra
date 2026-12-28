@@ -45,14 +45,16 @@ _sign() {
 export -f _sign
 export DEV_ID
 
-# 由内向外签名，然后严格校验。按内容而不是扩展名找二进制：torch 里有不带扩展名的可执行文件，漏一个公证就不通过
+# 由内向外签名，然后严格校验。按内容而不是扩展名找二进制：torch 里有不带扩展名的可执行文件，漏一个公证就不通过。
+# 主程序留到最后：签它等于签整个应用包，这时里面的二进制必须都已签好
 sign_app() {
   local app="$1" entitlements="$PACKAGING/entitlements.plist" f
   python3 - "$app/Contents" <<'EOF_PY' | xargs -0 -n 40 -P 4 bash -c '_sign --options runtime "$@"' _
 import pathlib, sys
 MACHO = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
-for f in pathlib.Path(sys.argv[1]).rglob("*"):
-    if f.is_file() and not f.is_symlink():
+contents = pathlib.Path(sys.argv[1])
+for f in contents.rglob("*"):
+    if f.is_file() and not f.is_symlink() and f.parent != contents / "MacOS":
         with f.open("rb") as h:
             if h.read(4) in MACHO:
                 sys.stdout.write(f"{f}\0")
