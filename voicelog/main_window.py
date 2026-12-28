@@ -26,7 +26,7 @@ from AppKit import (
     NSWindowStyleMaskTitled, NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
     NSBackingStoreBuffered, NSBoxSeparator,
     NSVisualEffectMaterialSidebar, NSVisualEffectBlendingModeBehindWindow,
-    NSVisualEffectStateActive, NSTextAlignmentRight,
+    NSVisualEffectStateActive,
 )
 
 from ui_common import (

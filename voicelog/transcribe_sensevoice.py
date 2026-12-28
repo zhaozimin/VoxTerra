@@ -19,9 +19,10 @@ import numpy as np
 
 from storage import data_dir
 
+# 同名的 2025-09-09 版用粤语数据微调过，不带标点，普通话也错得更多
 SENSEVOICE_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"
 )
 SENSEVOICE_DIR_NAME = "sensevoice-small"
 _MIN_ONNX_BYTES = 50_000_000  # int8 ONNX ~228MB
