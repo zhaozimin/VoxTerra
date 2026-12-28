@@ -175,7 +175,7 @@ class Engine:
         return "", ""
 
     def publish(self, running: bool = True) -> None:
-        """写出 state.json。字段与 mac/Sources/YanRang/Engine.swift 的 StateDTO 一一对应。"""
+        """写出 state.json。字段以 tests/contract/state.json 为准，界面那边由 Bridge.swift 的 EngineState 读。"""
         st, rec, s = self.state, self.recorder, self.settings
         code, detail = self.issue()
         today = self._day(s.now())
@@ -211,7 +211,7 @@ class Engine:
 
     # ---------------- 界面发来的命令 ----------------
     def execute(self, name: str, args: dict[str, Any]) -> None:
-        """执行一条命令。命令名与 Engine.swift 里 send 的写法一一对应。"""
+        """执行一条命令。命令名与参数以 tests/contract/commands.json 为准。"""
         handler = getattr(self, f"_do_{name}", None)
         if handler is None:
             log.error("不认识的命令 %r", name)

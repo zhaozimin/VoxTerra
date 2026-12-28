@@ -4,7 +4,6 @@
   {"cmd": "speaker_gate", "args": {"on": false}},
   {"cmd": "set_vault", "args": {"path": "/Volumes/日志盘/日志"}},
   {"cmd": "set_timezone", "args": {"tz": "Asia/Tokyo"}},
-  {"cmd": "set_language", "args": {"ui": "en"}},
   {"cmd": "set_language", "args": {"primary": "ja"}},
   {"cmd": "set_language", "args": {"secondary": ""}},
   {"cmd": "save_keywords", "args": {"text": "克劳德 = Claude\nObsidian"}},

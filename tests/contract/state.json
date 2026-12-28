@@ -28,7 +28,6 @@
   "update": {"checking": false, "checked": true, "failed": false, "latest": "2.2"},
   "vault": "/Volumes/日志盘/日志",
   "settings": {
-    "ui_language": "",
     "primary_language": "zh",
     "secondary_language": "en",
     "timezone": "Asia/Shanghai",

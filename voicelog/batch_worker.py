@@ -253,7 +253,7 @@ def _run(
             checkpoint_db=checkpoint,
             clips_dir=meta_dir(s.vault) / "clips" / job_id,
             language=i18n.whisper_lang(),
-            initial_prompt=asr.build_prompt(s.cfg.get("initial_prompt"), terms),
+            initial_prompt=i18n.prompt(str(s.cfg.get("initial_prompt") or ""), terms),
             replace_rules=clean_rules(s.cfg.get("replace")),
             terms=terms,
             drop_phrases=clean_terms(s.cfg.get("drop_phrases")),

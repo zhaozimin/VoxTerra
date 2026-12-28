@@ -243,6 +243,21 @@ class TestI18nParity(unittest.TestCase):
             self.assertEqual(ks, base,
                              f"{lang} 键不一致：缺={base - ks}，多={ks - base}")
 
+    def test_prompt_is_written_in_the_spoken_language_only(self):
+        for primary, terms, expected in (
+            ("zh", ["言壤", "Claude"], "以下是简体中文普通话的日常口语记录。其中可能夹杂English。 可能出现的词：言壤、Claude。"),
+            ("en", ["Obsidian", "Claude"],
+             "The following is a casual everyday spoken log in English. Possible terms: Obsidian, Claude."),
+        ):
+            with self.subTest(primary=primary):
+                i18n.set_language("ja" if primary == "zh" else "zh")        # 界面语言不该混进提示词
+                i18n.set_primary(primary)
+                i18n.set_secondary("en")
+                self.addCleanup(i18n.set_secondary, "")
+                self.addCleanup(i18n.set_primary, "")
+                self.assertEqual(i18n.prompt("", terms), expected)
+        self.assertEqual(i18n.prompt("自己写的", []), "The following is a casual everyday spoken log in English.")
+
     def test_app_name(self):
         i18n.set_language("zh"); self.assertEqual(i18n.t("app_name"), "言壤")
         i18n.set_language("en"); self.assertEqual(i18n.t("app_name"), "VoiceLog")

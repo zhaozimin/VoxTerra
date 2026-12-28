@@ -5,11 +5,13 @@
 [OUTPUT]: 对外提供 t()/set_language()/current()/whisper_lang()/system_lang()/lang_display()/
           enroll_intro()/enroll_script()/prompt()/SUPPORTED/LANG_ORDER
 [POS]: voicelog 的多语言中枢。UI 文案 + 注册朗读稿/须知 + whisper 转写语言，全部按当前语言取。
-       语言由 config 的 ui_language 决定(""=跟随系统)，切换后 UI 与转写语言同步改变。
+       界面文案看 ui_language，识别语言与提示词看 primary_language，互不影响；两者都是 ""=跟随系统。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 加语言只需在 STRINGS / ENROLL_* / PROMPT / LANG_NAMES 各加一项，并把代码加进 SUPPORTED/LANG_ORDER。
 """
+
+from collections.abc import Sequence
 
 SUPPORTED = ("zh", "en", "ja")
 LANG_ORDER = ("", "zh", "en", "ja")   # 菜单顺序，""=跟随系统
@@ -99,13 +101,16 @@ def enroll_script() -> str:
     return ENROLL_SCRIPT.get(_cur, ENROLL_SCRIPT["en"])
 
 
-def prompt(custom: str = "") -> str:
-    """whisper 基础提示：主语言的提示 + (有辅语言则)夹杂提示。custom 是用户自己写的中文提示，只在主语言为中文时代替内置的那句。"""
+def prompt(custom: str = "", terms: Sequence[str] = ()) -> str:
+    """Whisper 的提示词：基础句 + 夹杂的外语 + 常用词，让它更可能一次就听对。全句都用主语言写：识别结果会跟着提示词的语言走。
+    custom 是用户自己写的中文基础句，只在主语言为中文时代替内置的那句。"""
     p = resolve(_primary)
-    base = custom if custom and p == "zh" else PROMPT.get(p, PROMPT["en"])
+    base = custom if custom and p == "zh" else PROMPT[p]
     if _secondary in SUPPORTED and _secondary != p:
-        base += PROMPT_MIX.get(p, "").format(sec=LANG_NAMES.get(_secondary, _secondary))
-    return base
+        base += PROMPT_MIX[p].format(sec=LANG_NAMES[_secondary])
+    if terms:
+        base += STRINGS[p]["prompt_terms"].format(terms=(", " if p == "en" else "、").join(terms))
+    return base.strip()
 
 
 # ============================================================================

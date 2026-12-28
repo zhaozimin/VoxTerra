@@ -166,7 +166,6 @@ class Recorder(threading.Thread):
                 text = self._recognise(s.wav) if self._accept(s) else None
                 if text:
                     self.state["sink"] = self._notebook.write(self.settings.at(s.start), text)
-                    self.state["last"] = text
                 if text != "":                          # 空串是识别成了空白或套话，既不算记下也不算滤掉
                     self._count(s.start, bool(text))
             except Exception:                           # 一句话出错不能连累后面的
@@ -188,7 +187,7 @@ class Recorder(threading.Thread):
     def _recognise(self, wav: np.ndarray) -> str:
         """识别并清洗；没有内容返回空串。出错重试一次，仍不行就抛出，界面据 asr_error 提示。"""
         s = self.settings
-        prompt = asr.build_prompt(s.prompt, s.terms)
+        prompt = i18n.prompt(s.prompt, s.terms)
         for attempt in (1, 2):
             try:
                 raw = asr.transcribe(wav, self._model(), i18n.whisper_lang(), prompt)

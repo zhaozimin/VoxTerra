@@ -4,7 +4,7 @@
 [INPUT]: 依赖标准库 json/time/pathlib；依赖 storage 的 atomic_write_text
 [OUTPUT]: 对外提供 Bridge
 [POS]: 引擎与 SwiftUI 界面之间的两条单向通道，都在数据目录里：state.json 由引擎写、界面读；
-       commands/ 由界面每条命令写一个文件、引擎按文件名顺序取走。对面的实现是 mac/Sources/YanRang/Engine.swift。
+       commands/ 由界面每条命令写一个文件、引擎按文件名顺序取走。对面的实现是 mac/Sources/YanRang/Bridge.swift。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations

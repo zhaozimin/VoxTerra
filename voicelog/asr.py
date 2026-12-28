@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖 numpy；依赖 transcribe_sensevoice(SenseVoice ONNX) 与 mlx_whisper(Whisper MLX，用到时才加载)；
-         依赖 model_fetch 的 model_ready、i18n 的识别提示词
-[OUTPUT]: 对外提供 MANAGED、model_dir / resolve_model / bundled_models / model_missing / build_prompt / transcribe
+         依赖 model_fetch 的 model_ready
+[OUTPUT]: 对外提供 MANAGED、model_dir / resolve_model / bundled_models / model_missing / transcribe
 [POS]: voicelog 的语音识别唯一入口，实时引擎与离线管线共用。配置里的模型写法(auto、本地目录、仓库名)在这里
-       解析成实际位置，提示词在这里拼好，再看模型目录决定用哪种引擎。
+       解析成实际位置，再看模型目录决定用哪种引擎。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
@@ -13,11 +13,10 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 
-import i18n
 import transcribe_sensevoice
 from model_fetch import model_ready
 
@@ -47,12 +46,6 @@ def bundled_models() -> Path:
 def model_missing(model: str) -> bool:
     """本地目录里没有完整的模型。仓库名交给识别库自己去取，不算缺失。"""
     return os.path.isabs(model) and not model_ready(model)
-
-
-def build_prompt(custom: str | None, terms: Sequence[str]) -> str:
-    """Whisper 的提示词：基础句 + 夹杂的外语 + 词库，让它更可能一次就听对常用词。"""
-    base = i18n.prompt(custom or "")
-    return (base + i18n.t("prompt_terms", terms="、".join(terms))).strip() if terms else base
 
 
 def transcribe(wav: np.ndarray, model: str, language: str | None = None, prompt: str | None = None) -> str:

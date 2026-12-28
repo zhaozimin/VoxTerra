@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
 
@@ -34,7 +35,7 @@ from capture import BLOCK, SentenceCutter  # noqa: E402
 from day_note import LiveNotebook  # noqa: E402
 from engine import DayTally  # noqa: E402
 from fake_audio import SR, STEP, T0, FakeMic, LoudIsVoice, hush, listen, say  # noqa: E402
-from settings import Settings, format_keywords, parse_keywords  # noqa: E402
+from settings import Params, Settings, format_keywords, parse_keywords  # noqa: E402
 
 
 # ============================================================================
@@ -710,9 +711,11 @@ class TestContract(RecorderCase):
         self.assertEqual((unknown.call_args_list, failed.call_args_list), ([], []))
         self.assertEqual(opened.call_args[0][0][:2], ["open", "-t"])
         s = eng.settings
-        self.assertEqual((s.timezone, s.ui_language, s.primary_language, s.secondary_language),
-                         ("Asia/Tokyo", "en", "ja", ""))
+        self.assertEqual((s.timezone, s.primary_language, s.secondary_language), ("Asia/Tokyo", "ja", ""))
         self.assertEqual((s.params.vad_threshold, s.params.min_speech_ms), (0.65, 250))
+
+    def test_parameter_defaults_are_the_agreed_ones(self):
+        self.assertEqual(asdict(Params()), self.sample("params.json"))
 
 
 if __name__ == "__main__":

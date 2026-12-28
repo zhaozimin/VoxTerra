@@ -169,7 +169,6 @@ class Settings:
     def view(self) -> dict[str, Any]:
         """设置页要回显的内容。"""
         return {
-            "ui_language": self.ui_language,
             "primary_language": self.primary_language,
             "secondary_language": self.secondary_language,
             "timezone": self.timezone,
