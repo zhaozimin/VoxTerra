@@ -27,6 +27,12 @@ let package = Package(
             name: "YanRang",
             dependencies: ["YanRangUI"],
             path: "Sources/YanRangApp"
+        ),
+        // ── 测试：只用临时目录与假的子进程，不碰真实日志、不开麦克风 ──
+        .testTarget(
+            name: "YanRangUITests",
+            dependencies: ["YanRangUI"],
+            path: "Tests/YanRangUITests"
         )
     ]
 )
