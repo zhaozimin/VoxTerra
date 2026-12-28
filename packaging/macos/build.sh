@@ -1,69 +1,27 @@
 #!/bin/bash
 # ============================================================================
-#  VoiceLog · macOS 构建 + 签名 + 打 DMG (本机运行,需 Developer ID 证书在钥匙串)
-#  产出: dist/VoiceLog.app(已硬化签名) + dist/VoiceLog-<ver>.dmg
-#  公证另跑 notarize.sh(需 Apple ID 专用密码)。
+#  [INPUT]: 依赖 common.sh、VoiceLog.spec；venv 里的 PyInstaller；钥匙串里的 Developer ID 证书
+#  [OUTPUT]: dist/VoiceLog.app(已签名) 与 dist/言壤-<版本>.dmg；只覆盖同名产物，不动 dist 里的其他文件
+#  [POS]: macOS 成品的唯一构建入口：PyInstaller 打包引擎，嫁接 SwiftUI 界面，签名，打 DMG。公证另跑 notarize.sh
 #  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 # ============================================================================
 set -euo pipefail
+source "$(dirname "$0")/common.sh"
+PY="${VENV:-$HOME/voicelog-venv}/bin/python"
 
-HERE="$(cd "$(dirname "$0")" && pwd)"            # packaging/macos
-PROJ="$(cd "$HERE/../.." && pwd)"               # 仓库根
-VENV="${VENV:-$HOME/voicelog-venv}"
-PY="$VENV/bin/python"
-VER="$(grep -m1 'CFBundleShortVersionString' "$HERE/VoiceLog.spec" | sed -E 's/.*"([0-9.]+)".*/\1/')"
-DEV_ID="${DEV_ID:-Developer ID Application: Zimin Zhao (NNB86K8P8S)}"
-ENT="$HERE/entitlements.plist"
-DIST="$PROJ/dist"
-APP="$DIST/VoiceLog.app"
-# 离线版(设了 VOICELOG_BUNDLE_MODEL=<模型目录>,spec 会把模型打进 bundle)→ DMG 名带 -offline
-SUFFIX=""
-[ -n "${VOICELOG_BUNDLE_MODEL:-}" ] && SUFFIX="-offline"
-DMG="$DIST/VoiceLog-$VER$SUFFIX.dmg"
+echo "==> [1/4] PyInstaller 打包引擎 ${VER}（torch 与 mlx 都很大，需要几分钟）"
+rm -rf "$DIST/VoiceLog" "$APP"
+"$PY" -m PyInstaller --clean --noconfirm --log-level WARN --distpath "$DIST" --workpath "$WORK" "$PACKAGING/VoiceLog.spec"
+[ -d "$APP" ] || die "没有生成 $APP"
 
-echo "==> [1/5] 清理旧产物"
-rm -rf "$PROJ/build" "$DIST"
+echo "==> [2/4] 嫁接 SwiftUI 界面，由它拉起同包内的引擎"
+embed_swift "$APP" release "$WORK/swift"
+PLIST="$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable YanRang" -c "Delete :LSUIElement" "$PLIST"
 
-echo "==> [2/5] PyInstaller 打包 (torch/mlx/speechbrain,耗时数分钟)"
-cd "$PROJ"
-"$PY" -m PyInstaller --clean --noconfirm --distpath "$DIST" \
-      --workpath "$PROJ/build" "$HERE/VoiceLog.spec"
-[ -d "$APP" ] || { echo "!! 打包失败:未生成 $APP"; exit 1; }
+echo "==> [3/4] 签名并校验"
+sign_app "$APP"
 
-echo "==> [3/5] 由内向外深度签名(硬化运行时)"
-# 关键:不能只按 .dylib/.so 扩展名签——torch/bin 里有无扩展名的可执行(protoc/torch_shm_manager),
-# 漏签它们=公证 Invalid。故按「文件内容是否 Mach-O」逐个收集,确保零遗漏。
-echo "    扫描所有 Mach-O 二进制..."
-MACHO=()
-while IFS= read -r -d '' f; do
-  file -b "$f" 2>/dev/null | grep -q "Mach-O" && MACHO+=("$f")
-done < <(find "$APP/Contents" -type f -print0)
-echo "    共 ${#MACHO[@]} 个 Mach-O,带硬化运行时+时间戳签名"
-printf '%s\0' "${MACHO[@]}" | xargs -0 codesign --force --timestamp --options runtime -s "$DEV_ID"
-# 嵌套 .framework(若有)整体再签一遍
-find "$APP/Contents" -name "*.framework" -type d -print0 \
-  | xargs -0 -I{} codesign --force --timestamp --options runtime -s "$DEV_ID" {} 2>/dev/null || true
-# 主可执行 + 整个 bundle(带 entitlements),最后签
-codesign --force --timestamp --options runtime --entitlements "$ENT" \
-         -s "$DEV_ID" "$APP/Contents/MacOS/VoiceLog"
-codesign --force --timestamp --options runtime --entitlements "$ENT" \
-         -s "$DEV_ID" "$APP"
-
-echo "==> [4/5] 校验签名"
-codesign --verify --deep --strict --verbose=2 "$APP"
-echo "    (spctl 在公证前必然报 rejected,属正常)"
-spctl -a -vvv "$APP" 2>&1 | head -3 || true
-
-echo "==> [5/5] 打 DMG"
-STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "言壤 $VER" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
-codesign --force --timestamp -s "$DEV_ID" "$DMG"
-
-echo ""
-echo "✅ 构建完成:"
-echo "   App : $APP"
-echo "   DMG : $DMG  ($(du -h "$DMG" | cut -f1))"
-echo "   下一步:运行 notarize.sh 做公证(需 Apple ID 专用密码)。"
+echo "==> [4/4] 打 DMG"
+make_dmg "$APP" "$DMG"
+echo "✅ ${DMG}（$(du -h "$DMG" | cut -f1)）。发布前还要跑 notarize.sh 公证"

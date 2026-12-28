@@ -259,7 +259,7 @@ enum Asset {
 }
 
 extension NSImage {
-    /// 资源查找：唯一真相源 = Bundle.main(=Contents/Resources，由 bundle.sh/build-app.sh 平铺 PNG)。
+    /// 资源查找：唯一真相源 = Bundle.main(=Contents/Resources，由 packaging/macos/common.sh 平铺 PNG)。
     /// 绝不用 Bundle.module —— 其 SwiftPM 访问器在手工组装的 .app 里找不到资源包时会 fatalError 直接杀进程
     /// (而非返回 nil)，曾致分发版启动即崩。这里全程 Optional，缺失则由 Asset 降级到 SF Symbol。
     static func bundled(_ name: String) -> NSImage? {

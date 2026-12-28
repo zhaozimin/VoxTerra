@@ -1,16 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 # ============================================================================
-#  VoiceLog · macOS .app 打包配置 (PyInstaller)
-#  产出: dist/VoiceLog.app —— 菜单栏 App(LSUIElement,无 Dock),Apple Silicon(arm64)。
-#  模型不打包(首次运行联网下载),保证 .dmg 稳在 GitHub Release 单文件 2G 上限内。
+#  [INPUT]: 依赖 PyInstaller；voicelog/ 的源码，版本号取自其中的 engine.py
+#  [OUTPUT]: dist/VoiceLog.app —— 引擎与 Python 运行时，Apple 芯片专用；同一个可执行文件也承担离线转写
+#  [POS]: build.sh 的第一步。界面由下一步嫁接进来，签名在最后统一做。模型不打包，用时下载
 #  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 # ============================================================================
 import os
+import re
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 SPEC_DIR = os.path.abspath(SPECPATH)                       # packaging/macos
 PROJ = os.path.abspath(os.path.join(SPEC_DIR, "..", ".."))  # 仓库根
 SRC = os.path.join(PROJ, "voicelog")                       # 源码目录
+VERSION = re.search(r'^VERSION = "([0-9.]+)"$', Path(SRC, "engine.py").read_text(encoding="utf-8"), re.M)[1]
 
 datas, binaries, hiddenimports = [], [], []
 
@@ -36,14 +40,12 @@ if _bundle_model and os.path.isdir(_bundle_model):
 hiddenimports += [
     "speechbrain.inference.speaker",   # speaker.py 里函数内懒导入
     "objc", "AppKit", "Foundation", "PyObjCTools",  # rumps + 原生窗口
-    "AVFoundation", "CoreMedia", "CoreAudio",       # 主动申请麦克风权限(_request_mic)
+    "AVFoundation", "CoreMedia", "CoreAudio",       # 主动申请麦克风权限
     "sklearn",                          # speechbrain 部分路径会用到
-    # v2.0 离线工坊单二进制子命令(--batch-worker)与声纹分离/中文纠偏全链路
-    "batch_worker", "transcribe_sensevoice", "text_polish",
-    "diarize", "diarize.models", "diarize.media_time", "diarize.align_merge",
-    "diarize.voiceprint_db", "diarize.pipeline", "diarize.writer",
     "scipy.cluster.hierarchy", "scipy.spatial.distance",
 ]
+# 离线转写的代码只在 --batch-worker 时才加载
+hiddenimports += ["batch_worker"] + ["diarize." + f.stem for f in Path(SRC, "diarize").glob("*.py") if f.stem != "__init__"]
 hiddenimports += collect_submodules("speechbrain")
 hiddenimports += collect_submodules("scipy.cluster")
 hiddenimports += collect_submodules("scipy.spatial")
@@ -81,18 +83,22 @@ app = BUNDLE(
     name="VoiceLog.app",
     icon=os.path.join(SPEC_DIR, "VoiceLog.icns"),
     bundle_identifier="com.zhaozimin.voicelog",   # ID/磁盘名/数据目录保持 ASCII 稳定,绝不改
-    version="2.0",
+    version=VERSION,
     info_plist={
         # 显示名用中文品牌「言壤」(访达/麦克风权限列表所见);磁盘 .app 名与 bundle id 仍 ASCII。
         "CFBundleName": "言壤",
         "CFBundleDisplayName": "言壤",
-        "CFBundleShortVersionString": "2.0",
-        "CFBundleVersion": "2.0",
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": VERSION,
         "LSUIElement": True,                 # 菜单栏常驻,无 Dock 图标
         "NSAppSleepDisabled": True,          # 退出 App Nap:常驻前端闲置后点击即时响应(引擎侧另由 beginActivity 保活)
         "LSMinimumSystemVersion": "14.0",
         "NSMicrophoneUsageDescription":
-            "言壤需要访问麦克风，用于在本机录制声纹样本或实时转写语音；音频从不离开你的电脑。",
+            "言壤用麦克风把你说的话实时转成文字、录入你的声纹；声音只在这台电脑上处理。",
+        "NSRemovableVolumesUsageDescription":
+            "言壤要读取录音笔或 U 盘里的录音，或把笔记存到外接磁盘。",
+        "NSDocumentsFolderUsageDescription": "言壤要把文字笔记写进你选的文件夹。",
+        "NSDesktopFolderUsageDescription": "言壤要把文字笔记写进你选的文件夹。",
         "NSHumanReadableCopyright": "© 2026 Zimin Zhao",
         "CFBundlePackageType": "APPL",
     },
