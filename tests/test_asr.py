@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 标准库 unittest/mock；被测模块 voicelog/asr，识别库 mlx_whisper 用假模块代替
-[OUTPUT]: 可执行测试套件——覆盖识别长度的上限、念提示词的识破与复核
+[OUTPUT]: 可执行测试套件——覆盖识别长度的上限、没听清的不采用、念提示词的识破与复核
 [POS]: tests/ 的识别入口测试；实时与离线都从 asr.transcribe 过，这里出错两边都会丢句子
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
@@ -31,10 +31,12 @@ class TestWhisper(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def hear(self, *answers: str, sec: float = 1.0, prompt: str | None = PROMPT) -> str:
-        """识别库依次给出 answers，返回 asr 最终采用的那句。"""
+    def hear(self, *answers: str | list[tuple[str, float]], sec: float = 1.0, prompt: str | None = PROMPT) -> str:
+        """识别库依次给出 answers，返回 asr 最终采用的那句。一遍可以分几段，各有各的把握。"""
         self.whisper.transcribe.reset_mock()
-        self.whisper.transcribe.side_effect = [{"text": a} for a in answers]
+        self.whisper.transcribe.side_effect = [
+            {"segments": [{"text": t, "avg_logprob": sure} for t, sure in ([(a, -0.3)] if isinstance(a, str) else a)]}
+            for a in answers]
         text = asr.transcribe(np.zeros(int(sec * asr.SR), np.float32), "/模型", "zh", prompt)
         self.assertEqual(self.whisper.transcribe.call_count, len(answers), "识别的遍数")
         return text
@@ -49,6 +51,12 @@ class TestWhisper(unittest.TestCase):
     def test_words_from_the_prompt_can_really_be_said(self):
         self.assertEqual(self.hear("言壤、Obsidian", "眼让 Obsidian"), "言壤、Obsidian")
         self.assertEqual(self.hear("展厅。", "展厅"), "展厅。")
+
+    def test_what_could_not_be_made_out_is_not_written(self):
+        self.assertEqual(self.hear([("中斜", -3.1)]), "")
+        self.assertEqual(self.hear("这些词：展厅。", [("dije dije", -3.1)]), "")
+        self.assertEqual(self.hear([("我们先把这些训练的计划", -0.96)]), "我们先把这些训练的计划", "吵，但听得出是真话")
+        self.assertEqual(self.hear([(" 前半句，", -0.4), ("再加UN", -4.6), ("后半句。", -0.5)]), "前半句，后半句。")
 
     def test_ordinary_speech_is_heard_once(self):
         for said in ("把展厅放在一楼，靠近入口的位置", "词", "好的。", ""):

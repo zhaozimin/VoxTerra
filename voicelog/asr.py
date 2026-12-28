@@ -24,6 +24,7 @@ from text_polish import norm_text
 
 MANAGED = "auto"                    # 配置写 auto：由言壤自己下载和存放模型
 SR = 16000
+_HEARD = -1.0                       # Whisper 自己的及格线：平均对数概率低于它就算没听清
 
 
 def model_dir(models_root: Path | str, model_id: str) -> Path:
@@ -66,6 +67,8 @@ def transcribe(wav: np.ndarray, model: str, language: str | None = None, prompt:
 
 
 def _whisper(audio: np.ndarray, model: str, language: str | None, prompt: str | None) -> str:
+    """没及格时 Whisper 会逐级升高温度再试，六次都没及格，写出来的就是随机凑的字，不采用。
+    真话即使淹没在噪声里也在线上：实测信噪比低到 2 分贝，最低 -0.96；听不清的残音多在 -1.5 到 -4.6。"""
     import mlx_whisper
 
     result = mlx_whisper.transcribe(
@@ -75,8 +78,9 @@ def _whisper(audio: np.ndarray, model: str, language: str | None, prompt: str | 
         initial_prompt=prompt or None,
         condition_on_previous_text=False,               # 不带入上一句，免得一处复读滚成一片
         sample_len=_most_tokens(audio.size / SR),
+        logprob_threshold=_HEARD,
     )
-    return (result.get("text") or "").strip()
+    return "".join(s["text"] for s in result["segments"] if s["avg_logprob"] >= _HEARD).strip()
 
 
 def _most_tokens(sec: float) -> int:
