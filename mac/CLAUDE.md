@@ -61,6 +61,6 @@ WorkshopEngine ── OfflineWorker ──(命令行)── 离线进程 ── 
 - `RecordingInboxTests.swift`: 外接盘的录音不漏拷、不重拷、不留半截。
 - `SubprocessTests.swift`: 离线进程的输出、错误、中止；实时引擎的重启、退避、接手与退出。
 - `WorkshopEngineTests.swift`: 离线工坊的排队、中止、出错、退出后接着做、改名。
-- `PagesTests.swift`: 每一页在没有数据、一切正常、出了问题三种状态下都画得出来。
+- `PagesTests.swift`: 每一页在没有数据、一切正常、出了问题三种状态下都画得出来；在历史页打字能搜到每一天的每一句。
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

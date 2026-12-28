@@ -38,7 +38,7 @@ enum Day {
 }
 
 struct LogLine: Identifiable, Equatable, Sendable {
-    let id: String      // 序号加时间：内容没变时列表不重建
+    let id: String      // 日期、序号加时间：内容没变时列表不重建；几天的行排在一张列表里也不重名
     let time: String
     let text: String
 }
@@ -70,18 +70,18 @@ struct NoteFolder: Equatable, Sendable {
             if Task.isCancelled { return [] }
             guard let text = try? String(contentsOf: file(day), encoding: .utf8),
                   text.localizedStandardContains(words) else { continue }
-            let hits = Self.parse(text).filter { $0.text.localizedStandardContains(words) }
+            let hits = Self.parse(text, day: day).filter { $0.text.localizedStandardContains(words) }
             if !hits.isEmpty { found.append(DayLines(day: day, lines: hits)) }
         }
         return found
     }
 
     static func lines(in file: URL) -> [LogLine] {
-        (try? String(contentsOf: file, encoding: .utf8)).map(parse) ?? []
+        (try? String(contentsOf: file, encoding: .utf8)).map { parse($0, day: file.deletingPathExtension().lastPathComponent) } ?? []
     }
 
     /// 日志行写作 "- **HH:MM** 文字" 或 "- **HH:MM:SS** 文字"，其余是标题或用户自己写的内容。
-    static func parse(_ text: String) -> [LogLine] {
+    static func parse(_ text: String, day: String) -> [LogLine] {
         var lines: [LogLine] = []
         for raw in text.split(whereSeparator: \.isNewline) where raw.hasPrefix("- **") {
             let rest = raw.dropFirst(4)
@@ -89,7 +89,7 @@ struct NoteFolder: Equatable, Sendable {
             let time = rest[..<end.lowerBound], parts = time.split(separator: ":", omittingEmptySubsequences: false)
             guard parts.count == 2 || parts.count == 3, parts.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) })
             else { continue }
-            lines.append(LogLine(id: "\(lines.count)-\(time)", time: String(time), text: String(rest[end.upperBound...])))
+            lines.append(LogLine(id: "\(day)-\(lines.count)-\(time)", time: String(time), text: String(rest[end.upperBound...])))
         }
         return lines
     }

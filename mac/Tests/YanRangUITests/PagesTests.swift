@@ -4,7 +4,8 @@ import XCTest
 
 /*
  * [INPUT]: 依赖 Support 的假引擎状态与样例；被测六个页面、托盘、朗读浮层
- * [OUTPUT]: 可执行测试——每一页在「没有数据」「一切正常」「出了问题」三种状态下都画得出来，每种问题在外壳上都有提示条
+ * [OUTPUT]: 可执行测试——每一页在「没有数据」「一切正常」「出了问题」三种状态下都画得出来，每种问题在外壳上都有提示条，
+ *           在历史页打字能搜到每一天的每一句
  * [POS]: 界面层的冒烟测试。设了 YANRANG_SNAPSHOT_DIR 时顺便把每一页存成 PNG，供人看效果
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -89,5 +90,51 @@ final class PagesTests: TempDirCase {
             XCTAssertNotNil(engine.issue, code)
             try await draw("提示-\(code)", engine, workshop, only: "外壳")
         }
+    }
+
+    /// 真的往搜索框里打字：右边换成搜到的内容，清空以后回到正在看的那一天。
+    /// 两天的第一句都在 09:00，两句都要画出来。
+    func testTypingSearchesTheWholeHistory() async throws {
+        try write("- **09:00** 今天用 Claude 写代码\n- **09:01** 别的事\n", to: "vault/2026-12-28.md")
+        try write("- **09:00** claude 很好\n", to: "vault/2026-12-01.md")
+        try publish(["today_key": "2026-12-28", "today_file": dir.appendingPathComponent("vault/2026-12-28.md").path])
+        let (engine, _) = try make()
+        let host = NSHostingView(rootView: HistoryView().environmentObject(engine).frame(width: 1000, height: 700))
+        host.frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        let title = CGRect(x: 370, y: 62, width: 600, height: 34), content = CGRect(x: 370, y: 110, width: 600, height: 560)
+
+        await eventually("读完全部笔记并打开今天") { engine.days.count == 2 && colors(host, content) > 1 }
+        let today = [pixels(host, title), pixels(host, content)]
+        let field = try XCTUnwrap(textField(in: host))
+        window.makeFirstResponder(field)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("CLAUDE", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await eventually("换成搜索结果") {          // 还在找的时候，标题下面是空的
+            pixels(host, title) != today[0] && colors(host, content) > 1 && pixels(host, content) != today[1]
+        }
+        XCTAssertGreaterThan(colors(host, CGRect(x: 460, y: 208, width: 200, height: 26)), 1, "第二天的那一句没有画出来")
+        editor.selectAll(nil)
+        editor.insertText("", replacementRange: editor.selectedRange())
+        await eventually("回到今天") { [pixels(host, title), pixels(host, content)] == today }
+    }
+
+    private func textField(in view: NSView) -> NSTextField? {
+        (view as? NSTextField) ?? view.subviews.lazy.compactMap { self.textField(in: $0) }.first
+    }
+
+    private func pixels(_ view: NSView, _ area: CGRect) -> Data {
+        view.layoutSubtreeIfNeeded()
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: area) else { return Data() }
+        view.cacheDisplay(in: area, to: picture)
+        return picture.bitmapData.map { Data(bytes: $0, count: picture.bytesPerPlane) } ?? Data()
+    }
+
+    /// 这块地方有几种颜色：只有一种，就是什么都没画。
+    private func colors(_ view: NSView, _ area: CGRect) -> Int {
+        pixels(view, area).withUnsafeBytes { Set($0.bindMemory(to: UInt32.self)).count }
     }
 }

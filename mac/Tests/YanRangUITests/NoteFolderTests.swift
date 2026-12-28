@@ -34,7 +34,7 @@ final class NoteFolderTests: TempDirCase {
         - **9:00** 位数不对
         - **11:00**\u{20}
         """
-        let lines = NoteFolder.parse(note)
+        let lines = NoteFolder.parse(note, day: "2026-12-28")
         XCTAssertEqual(lines.map(\.time), ["09:00", "09:00", "10:20:30"])
         XCTAssertEqual(lines.last?.text, "[老王] 带秒的 **加粗** 内容")
         XCTAssertEqual(Set(lines.map(\.id)).count, 3, "同一分钟说了两遍，也是两行")
@@ -53,5 +53,6 @@ final class NoteFolderTests: TempDirCase {
         let found = await NoteFolder(root: dir).search("CLAUDE")
         XCTAssertEqual(found.map(\.day), ["2026-12-28", "2026-12-01"])
         XCTAssertEqual(found.first?.lines.map(\.text), ["今天用 Claude 写代码"])
+        XCTAssertEqual(Set(found.flatMap(\.lines).map(\.id)).count, 2, "两天里同一分钟的第一句，也是两行")
     }
 }
