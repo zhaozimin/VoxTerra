@@ -393,13 +393,21 @@ class TestWorker(WorkerCase):
             self.assertEqual((code, result["ok"], result["live_error"]), (0, True, error))
             self.assertEqual(gaps(result, sample("worker.json")["enroll"]), [])
 
-    def test_settings_come_from_the_folder_the_engine_uses(self):
+    def test_settings_and_models_come_from_the_folder_the_engine_uses(self):
+        """源码运行时，配置与识别模型在代码旁边而不在数据目录里。两处各放一份配置，读到的必须是前者。"""
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
-        (self.data / "config.yaml").write_text(f'asr_model: "auto"\nvault_path: "{self.root / "别处"}"\n', encoding="utf-8")
-        with mock.patch.object(batch_worker.asr, "model_missing", return_value=False) as missing:
+        app = self.root / "app"
+        for folder, language in ((app, "ja"), (self.data, "en")):
+            folder.mkdir(exist_ok=True)
+            (folder / "config.yaml").write_text(f"primary_language: {language}\n", encoding="utf-8")
+        self.addCleanup(batch_worker.i18n.set_primary, "")
+        with mock.patch.object(batch_worker, "app_dir", return_value=app), \
+                mock.patch.object(batch_worker.asr, "model_missing", return_value=False) as missing, \
+                mock.patch.object(pipeline_module.asr, "transcribe", return_value="一句测试") as heard:
             code, _, _ = self.worker("run", "--quiet", str(path))
         self.assertEqual(code, 0)
-        missing.assert_called_once_with(str(self.data / "models" / "whisper-mlx-turbo"))
+        missing.assert_called_once_with(str(app / "models" / "whisper-mlx-turbo"))
+        self.assertIn("ja", heard.call_args.args[1:])
 
     def test_nothing_starts_without_the_disk_or_the_model(self):
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
