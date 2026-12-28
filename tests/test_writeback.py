@@ -22,9 +22,11 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "voicelog"))
 
 import day_note  # noqa: E402
+from contract_case import gaps, sample  # noqa: E402
 from diarize import writer  # noqa: E402
 from diarize.align_merge import OfflineTurn  # noqa: E402
 from diarize.media_time import TimeResolution  # noqa: E402
@@ -116,6 +118,16 @@ class TestNoteRoundTrip(unittest.TestCase):
     def test_heading_stays_above_the_lines_it_introduces(self):
         head, rows = split_note("- **09:00** 早。\n随手记\n## 下午\n- **14:00** 开会。\n")
         self.assertEqual((head, rows[0].after, rows[1].before), ([], ["随手记"], ["## 下午"]))
+
+
+class TestContract(VaultCase):
+    def test_session_file_has_what_the_app_reads(self):
+        clip = {"clip_path": str(self.vault / ".meta/clips/20261225-230000/cluster_A_1.wav"), "file_id": "f1",
+                "rel_start": 60.0, "duration": 3.2, "score": 0.9}
+        said = [(0, "me", "我先说。"), (60, "cluster:A", "他接着说。"), (120, "contact:ab12", "老王补充。")]
+        self.commit(batch("f1", at(25, 10), said, clips={"cluster:A": [clip]}))
+        session = json.loads(session_path(self.vault, DAY).read_text(encoding="utf-8"))
+        self.assertEqual(gaps(session, sample("session.json")), [])
 
 
 class TestUserEditsSurvive(VaultCase):

@@ -24,9 +24,11 @@ from unittest import mock
 import av
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "voicelog"))
 
 import batch_worker  # noqa: E402
+from contract_case import gaps, sample  # noqa: E402
 from diarize import pipeline as pipeline_module  # noqa: E402
 from diarize.audio_io import (  # noqa: E402
     SR,
@@ -246,11 +248,13 @@ class TestPipeline(PipelineCase):
         self.assertIn("内容相同", repeated.error)
         self.assertTrue(missing.error)
 
-    def test_all_files_bad_is_an_error(self):
+    def test_a_batch_of_only_bad_files_still_tells_what_is_wrong_with_each(self):
         bad = self.root / "a.mp3"
         bad.write_bytes(b"not audio" * 5_000)
-        with self.assertRaisesRegex(RuntimeError, "a.mp3：文件打不开"):
-            self.run_files(bad)
+        out = self.run_files(bad, self.root / "missing.wav")
+        self.assertEqual(out.turns, [])
+        self.assertIn("文件打不开", out.files[0].error)
+        self.assertIn("文件读不出来", out.files[1].error)
 
     def test_a_failing_sentence_is_reported_and_a_broken_recogniser_stops(self):
         path = self.record("REC_20261225_100000.wav", track(40, *((i, i + 1) for i in range(1, 39, 2))))
@@ -340,6 +344,17 @@ class TestWorker(WorkerCase):
         self.assertTrue(path.exists())
         self.assertIn("读回来", result["kept_sources"][0]["reason"])
 
+    def test_output_has_what_the_app_reads(self):
+        good = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
+        junk = self.root / "REC_20261225_110000.mp3"
+        junk.write_bytes(b"\0" * 5000)
+        agreed = sample("worker.json")
+        _, result, _ = self.worker("run", "--quiet", "--delete-source", str(good), str(junk))
+        self.assertEqual(gaps(result, agreed["run"]), [])
+        self.assertEqual(gaps(self.state(), agreed["state"]), [])
+        _, people, _ = self.worker("speakers")
+        self.assertEqual(gaps(people, agreed["speakers"]), [])
+
     def test_state_file_tells_what_happened(self):
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
         self.worker("run", "--quiet", str(path))
@@ -348,10 +363,20 @@ class TestWorker(WorkerCase):
         self.assertIn("写入 1 天的笔记，共 1 句", state["detail"])
         self.assertTrue(path.exists())
 
+    def test_one_unreadable_recording_is_kept_with_its_reason(self):
+        junk = self.root / "REC_20261225_130000.mp3"
+        junk.write_bytes(b"\0" * 5000)
+        code, result, _ = self.worker("run", "--quiet", "--delete-source", str(junk))
+        self.assertEqual((code, result["detail"]), (0, "录音都没能处理，笔记没有变化"))
+        self.assertEqual([k["source"] for k in result["kept_sources"]], [str(junk.resolve())])
+        self.assertIn("打不开", result["kept_sources"][0]["reason"])
+        self.assertEqual(list(self.vault.glob("*.md")), [])
+
     def test_failure_ends_with_one_readable_line(self):
-        code, _, last = self.worker("run", "--quiet", str(self.root / "missing.wav"))
-        self.assertEqual(code, 1)
-        self.assertTrue(last.startswith("[错误] missing.wav：文件读不出来"), last)
+        path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
+        with mock.patch.object(batch_worker, "volume_ready", return_value=False):
+            code, _, last = self.worker("run", "--quiet", str(path))
+        self.assertEqual((code, last), (1, f"[错误] 日志所在的磁盘没有连接：{self.vault}"))
         self.assertEqual((self.state()["running"], self.state()["stage"]), (False, "error"))
         code, _, last = self.worker("hide", "--date", "2026-12-25", "--speaker", "x")
         self.assertEqual((code, last.startswith("[错误] 没有找到 2026-12-25")), (1, True))
@@ -366,6 +391,7 @@ class TestWorker(WorkerCase):
                     mock.patch.object(batch_worker, "voice_windows", return_value=[MY_VOICE]):
                 code, result, _ = self.worker("enroll-self", str(path), "--sync-live")
             self.assertEqual((code, result["ok"], result["live_error"]), (0, True, error))
+            self.assertEqual(gaps(result, sample("worker.json")["enroll"]), [])
 
     def test_nothing_starts_without_the_disk_or_the_model(self):
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))

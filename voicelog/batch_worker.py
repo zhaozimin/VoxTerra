@@ -6,7 +6,8 @@
 [OUTPUT]: 命令行入口 main：run / enroll-self / speakers / rename / rename-contact / delete-speaker / hide / recalibrate /
           ensure-models；运行进度写入数据目录的 batch_state.json
 [POS]: 言壤的离线进程，与实时引擎各跑各的，只共用数据目录与笔记锁。结果以 JSON 写到标准输出；
-       失败时退出码非 0，标准错误最后一行是「[错误] 」开头、可以直接给用户看的原因。
+       整件事做不了时退出码非 0，标准错误最后一行是「[错误] 」开头、可以直接给用户看的原因；
+       转写时只是个别录音有问题，照常返回结果，原因逐个写在 warnings 与 kept_sources 里。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
@@ -277,7 +278,10 @@ def _run(
         CheckpointStore(checkpoint).forget([f.file_id for f in output.files if f.source_path in deleted])
 
     days = committed["days"]
-    detail = f"写入 {len(days)} 天的笔记，共 {len(output.turns)} 句" if days else "没有听到人声，笔记没有变化"
+    if days:
+        detail = f"已写入 {len(days)} 天的笔记，共 {len(output.turns)} 句"
+    else:
+        detail = ("录音都没能处理" if all(f.error for f in output.files) else "没有听到人声") + "，笔记没有变化"
     return {
         "detail": detail,
         "warnings": [f"{Path(f.source_path).name}：{f.error or f.problem}" for f in output.files if f.error or f.problem],

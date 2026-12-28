@@ -11,7 +11,7 @@
   {"cmd": "model_download", "args": {"id": "small"}},
   {"cmd": "model_cancel", "args": {}},
   {"cmd": "model_use", "args": {"id": "tiny"}},
-  {"cmd": "model_delete", "args": {"id": "tiny"}},
+  {"cmd": "model_delete", "args": {"id": "turbo"}},
   {"cmd": "open_config", "args": {}},
   {"cmd": "check_update", "args": {}}
 ]

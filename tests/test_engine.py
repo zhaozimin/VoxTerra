@@ -23,7 +23,8 @@ import numpy as np
 from silero_vad import VADIterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine_case import ROOT, RecorderCase, TempDirCase, wait_until  # noqa: E402  先导入它：它负责把 voicelog 加进搜索路径
+from contract_case import gaps, sample  # noqa: E402
+from engine_case import RecorderCase, TempDirCase, wait_until  # noqa: E402  先导入它：它负责把 voicelog 加进搜索路径
 
 import asr  # noqa: E402
 import engine as engine_module  # noqa: E402
@@ -678,26 +679,19 @@ class TestEngine(RecorderCase):
 #  与 SwiftUI 界面的约定：tests/contract 里的样例两边共用，mac/Tests 用同一份检验界面那一侧
 # ============================================================================
 class TestContract(RecorderCase):
-    def sample(self, name):
-        return json.loads((ROOT / "tests" / "contract" / name).read_text(encoding="utf-8"))
-
-    def shape(self, value):
-        """只留结构与类型：对象看键，数组看元素，数字不分整数小数，空值算「可以没有」。"""
-        if isinstance(value, dict):
-            return {k: self.shape(v) for k, v in value.items()}
-        return "number" if type(value) in (int, float) else type(value).__name__
-
     def test_published_state_has_the_agreed_fields(self):
         eng = self.start()
         eng.state.update(model_dl_id="small", model_result="fail", model_result_id="base", update_latest="2.2")
         eng.refresh()
-        eng.publish()
+        with mock.patch.object(model_center.ModelCenter, "downloaded", ["turbo"]):
+            eng.publish()
         published = json.loads((self.dir / "state.json").read_text(encoding="utf-8"))
-        self.assertEqual(self.shape(published), self.shape(self.sample("state.json")))
+        self.assertEqual(gaps(published, sample("state.json")), [])
+        self.assertEqual(gaps(sample("state.json"), published), [], "引擎写了约定里没有的字段")
 
     def test_every_agreed_command_works_and_no_other_exists(self):
         eng = self.start()
-        orders = self.sample("commands.json")
+        orders = sample("commands.json")
         self.assertEqual({o["cmd"] for o in orders}, {n[4:] for n in dir(eng) if n.startswith("_do_")})
         with mock.patch.object(engine_module.log, "error") as unknown, \
                 mock.patch.object(engine_module.log, "exception") as failed, \
@@ -715,7 +709,7 @@ class TestContract(RecorderCase):
         self.assertEqual((s.params.vad_threshold, s.params.min_speech_ms), (0.65, 250))
 
     def test_parameter_defaults_are_the_agreed_ones(self):
-        self.assertEqual(asdict(Params()), self.sample("params.json"))
+        self.assertEqual(asdict(Params()), sample("params.json"))
 
 
 if __name__ == "__main__":

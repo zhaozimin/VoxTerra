@@ -1,0 +1,21 @@
+{
+  "schema": 3,
+  "date_key": "2026-12-25",
+  "files": {
+    "f1": {
+      "source_path": "/Volumes/录音笔/REC_20261225_100000.MP3",
+      "raw_duration_sec": 3600.5,
+      "speech_duration_sec": 1250.25,
+      "anchor_calibration": {"locked": true, "offset_sec": -312.4, "reason": "与 18 句实时记录对上"}
+    }
+  },
+  "speakers": {
+    "me": {"label": "我", "is_self": true, "hidden": false, "turn_count": 12, "duration_sec": 88.5, "clips": []},
+    "cluster:A": {
+      "label": "说话人 A", "is_self": false, "hidden": false, "turn_count": 30, "duration_sec": 200.5,
+      "clips": [{"clip_path": "/原来的位置/.meta/clips/20261225-230000/cluster_A_1.wav", "duration": 3.2}]
+    },
+    "contact:ab12": {"label": "老王", "is_self": false, "hidden": false, "turn_count": 5, "duration_sec": 31.0, "clips": []}
+  },
+  "merge_stats": {"overlap_merged": 3, "live_only_kept": 40, "offline_other_added": 9, "total_rendered": 61}
+}

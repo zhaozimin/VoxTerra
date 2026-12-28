@@ -201,7 +201,7 @@ class BatchPipeline:
     def process_files(
         self, paths: list[Path | str], *, time_overrides: dict[str, float] | None = None
     ) -> PipelineOutput:
-        """处理一批录音。单个文件失败不影响其余；全部失败才抛出异常。"""
+        """处理一批录音。哪个文件没处理成，原因写在它自己的结果里，不影响其余。"""
         jobs = self._open(paths, time_overrides or {})
         whole = max(1, sum(job.size for job in jobs))
         done = 0
@@ -224,8 +224,6 @@ class BatchPipeline:
             share = (0.52 + 0.44 * said / speech, 0.44 / speech)
             self._guard(job, lambda j=job, s=share: self._write_down(j, candidates, audio, *s))
             said += sum(t.sec for t in job.turns)
-        if jobs and all(job.error for job in jobs):
-            raise RuntimeError("；".join(dict.fromkeys(f"{job.path.name}：{job.error}" for job in jobs)))
 
         spoken = [t for job in jobs if not job.error for t in job.turns if t.text]
         clips = self._save_clips(spoken, candidates, audio)
