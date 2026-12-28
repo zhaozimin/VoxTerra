@@ -3,7 +3,7 @@
 """
 [INPUT]: 依赖 AppKit(PyObjC) 的 NSTextView/NSScrollView/NSApp 等；依赖 ui_common 的 KeyWindow(补回 Cmd+C/V/X/A/Z)/BtnTarget/make_rich_label
 [OUTPUT]: 对外提供 ReplaceWindow 类(run_modal() -> (result, text))
-[POS]: voicelog 的「关键词管理 UI 面」。一个可编辑文本框承载两类规则(每行 `错=正` 精确纠错 / 单写目标词
+[POS]: 菜单栏版的「关键词管理 UI 面」。一个可编辑文本框承载两类规则(每行 `错=正` 精确纠错 / 单写目标词
        入识别词库)；增删改批量都在这一个面里。模态运行——菜单栏附件型 App 唯有模态窗口能稳拿键盘焦点。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 

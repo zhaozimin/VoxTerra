@@ -1,7 +1,6 @@
 # VoiceLog · Windows 移植方案
 
-> 状态: **Beta 已实现**。macOS 版(mlx)与 Windows 版(faster-whisper)并存。
-> Windows 版未签名(SmartScreen 会警告),由 GitHub Actions 构建,供粉丝自测。
+> 状态: **已停止维护**，有用户反馈不可用。最后一个安装包挂在 v1.2.0 的发布页，未签名，由 GitHub Actions 构建。
 
 ## 实现现状(Beta)
 

@@ -1,8 +1,8 @@
 # ============================================================================
-#  VoiceLog · Windows 全离线版 CI（模型打进安装包，零联网即用）
-#  从本项目 `models` Release 下载 CT2 模型 → 设 VOICELOG_BUNDLE_MODEL → PyInstaller 打进包
-#  → Inno Setup 出 VoiceLog-x.y.z-offline-Setup.exe（~1.8G）。手动触发。
-#  前提：`models` Release 已有 whisper-ct2-turbo.zip。
+#  [INPUT]: 依赖 windows-latest 运行器；packaging/windows；本项目 models Release 里的 whisper-ct2-turbo.zip
+#  [OUTPUT]: 模型打进包里的 Windows 安装程序(约 1.8 GB)，作为构建产物保存
+#  [POS]: Windows 离线版安装包的构建流程，只能手动触发
+#  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 # ============================================================================
 name: Build Windows Offline (model bundled)
 

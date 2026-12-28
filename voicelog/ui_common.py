@@ -3,7 +3,7 @@
 """
 [INPUT]: 依赖 AppKit/Foundation(PyObjC，rumps 已带入) 的 NSWindow/NSObject/NSTextField/NSFont/NSEvent 修饰键常量
 [OUTPUT]: 对外提供 KeyWindow(补回编辑快捷键的模态窗基类)、BtnTarget(按钮回调桥)、make_label/make_rich_label(只读标签)、push_regular/pop_regular/floor_regular(前台策略计数·V1 常驻 Dock)、字体颜色 helper
-[POS]: voicelog 各原生窗口(enroll_ui / replace_ui)的公共底座，消除按钮桥与标签的重复代码。
+[POS]: 菜单栏版各窗口(enroll_ui / replace_ui / settings_ui / main_window)的公共底座。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 所有 AppKit 操作必须在主线程调用(由 rumps 菜单回调 / rumps.Timer 保证)。

@@ -4,8 +4,8 @@
 [INPUT]: 依赖标准库 time/urllib/zipfile/shutil/tempfile;模型 zip 托管在本项目 GitHub Release
 [OUTPUT]: 对外提供 model_ready / model_status_key / fetch_all / download_file / download_model / part_of / get_model_url /
           MAC_MODEL_URL / WIN_MODEL_URL / model_hint
-[POS]: 跨平台「模型获取」中枢,被 voicelog_menubar.py(mac) 与 voicelog_win.py(win) 共用。
-       不走 HuggingFace/镜像(国内不稳)——直接从我们自己的 GitHub Release 拉 zip,我可控、国内可达、可手动下。
+[POS]: voicelog 的模型下载器。model_center 用它下识别模型，diarize/models 与 transcribe_sensevoice 借它的断点续传，
+       asr 用它判断模型是否就绪。模型放在本项目的 GitHub Release，不走 HuggingFace：国内可达，也能手动下载。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 设计哲学:把「模型在哪、怎么来」收敛到一处。三种到手方式统一收口——

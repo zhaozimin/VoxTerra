@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 标准库 unittest/mock/zipfile；被测纯逻辑模块 voicelog/{model_fetch,update_check,i18n}
-[OUTPUT]: 可执行测试套件——`python -m unittest tests.test_core`（或 `python tests/test_core.py`）
-[POS]: voicelog 的「行为锚点」。把不依赖音频/UI 的核心逻辑钉死，改代码先跑这里、绿了再打包，
-       终结「每改一处就重打包验证」的浪费。AppKit 相关用例在非 macOS 自动跳过。
+[INPUT]: 标准库 unittest/mock/zipfile；被测模块 voicelog 的 model_fetch / update_check / auto_update / i18n / settings_ui / ui_common
+[OUTPUT]: 可执行测试套件——覆盖版本比较、模型就绪判定、断点续传、更新包校验、三语文案齐全、参数取整、编辑快捷键
+[POS]: tests/ 里各个独立小模块的测试。用假的网络响应，不触网；AppKit 相关用例只在 macOS 上跑
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 import io

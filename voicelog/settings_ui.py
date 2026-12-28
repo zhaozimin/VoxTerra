@@ -5,7 +5,7 @@
          KeyWindow/BtnTarget/make_rich_label/字体颜色/push_regular/pop_regular
 [OUTPUT]: 对外提供 SettingsWindow(current).run_modal()->(result, vals)、make_param_card(单卡工厂)、
           read_card_values(读卡)、PARAMS/DEFAULTS/CARD_H/_quantize/_fmt
-[POS]: voicelog 的「参数设置 UI 面」。门控阈值做成 卡片式 滑块+可编辑数字框+范围+越小/越大说明。
+[POS]: 菜单栏版的「参数设置 UI 面」。门控阈值做成 卡片式 滑块+可编辑数字框+范围+越小/越大说明。
        一参数一卡片(圆角底色块+间距)。卡片工厂 make_param_card 是单一真相源——
        模态设置窗(本文件 SettingsWindow)与全窗口产品的「设置」页(main_window)共用它,绝不重复造卡。
        模态——菜单栏附件型 App 唯有模态窗口能稳拿键盘焦点(数字框可输入)。

@@ -5,7 +5,7 @@
          读 config 的 speaker_threshold / speaker_profile / speaker_model
 [OUTPUT]: 对外提供 DEFAULT_PROFILE、SpeakerGate 类(enroll / refresh / verify / enrolled / available)
 [POS]: voicelog 的「声纹门控」——夹在 Silero VAD 切句与 Whisper 转写之间，裁决「这句是不是机主本人」。
-       与主文件的能量门(近场物理)互补：能量门挡远场视频外放，声纹门挡近场同语种他人/视频。
+       与 recorder 的响度门(近场物理)互补：能量门挡远场视频外放，声纹门挡近场同语种他人/视频。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 设计哲学：fail-open。模型缺失 / 未注册 → 一律放行，绝不因声纹子系统故障而吞掉机主的话

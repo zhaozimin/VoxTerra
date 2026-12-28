@@ -1,49 +1,38 @@
-# VoiceLog · 本地实时语音日志
+# 从源码运行言壤
 
-DJI Mic Mini → 本地 Whisper 实时转写 → Markdown 笔记（可接 Obsidian）。
-macOS 菜单栏小程序,后台常驻,无 Dock 图标,**不保留任何音频**。
+这里说明怎样不经安装包、直接用源码运行菜单栏版。日常使用请装 [正式版](../README.md#下载安装)。
+代码结构见 [`CLAUDE.md`](CLAUDE.md)。
 
-## 文件清单
-- `voicelog_menubar.py` — 主程序(采集 + VAD + 转写 + 术语纠错 + 幻觉过滤 + 菜单栏)
-- `config.yaml` — 配置(模型/设备/时区/分句/术语偏置/纠错/掉线回退)
-- `requirements.txt` — Python 依赖
-- `claude_prompt.md` — 夜间让 Claude 整理日志/推文的提示词
-- `install.sh` — 一键安装脚本
-- `../launchd/com.six.voicelog.menubar.plist` — 开机自启配置
+## 安装
 
-## 工作原理(一句话)
-麦克风音频流 → Silero VAD 识别「一句话」的起止 → 该句结束就把这段音频(仅在内存中)交给
-mlx-whisper(本地 large-v3)转成文字 → 术语纠错 + 幻觉过滤 → 追加写入当天笔记 → 音频缓冲立即释放,从不写盘。
-**不是逐字流式**:whisper 是整句批处理,停顿约 700ms 判定一句结束后才落字(延迟 ~1-2 秒,日志场景的正确颗粒度)。
-
-## 安装(在 Mac 上)
 ```bash
-bash "$HOME/Claude/Projects/Voice recording and monitoring/voicelog/install.sh"
+bash voicelog/install.sh
 ```
-脚本会:选 ≥3.10 的 Python(系统自带 3.9 不合格)→ 建虚拟环境 `~/voicelog-venv` → 装依赖 → 装开机自启。
 
-> 实测踩坑备忘(macOS 26 / M4 Pro):
-> - Homebrew 的 `python@3.12` bottle 有 **libexpat ABI 断裂**,`ensurepip` 会挂 → 改用 **uv** 拉 hermetic CPython 3.12,自包含、免疫 brew 升级。
-> - large-v3 经 HF 的 **Xet 客户端下载会卡死**;若 `mlx_whisper` 卡在 0%,改用 `aria2c` 直拉权重到本地目录,`config.yaml` 的 `model` 填该目录绝对路径即可绕开。
-> - 匿名下载会被限速,建议 `hf auth login` 用一个免费 read token(仅下载时用,跑起来离线不需要)。
+脚本选一个 3.11 以上的 Python（系统自带的 3.9 不行），建虚拟环境 `~/voicelog-venv`，安装依赖，写好开机自启配置。
+然后按它最后的提示做两步：手动运行一次并允许使用麦克风，再启用开机自启。
 
-装完还需手动两步:① 先手动跑一次主程序触发并授予麦克风权限;② `launchctl load` 启用自启。详见 `install.sh` 末尾提示。
+已知的坑：
+- Homebrew 的 `python@3.12` 若在建虚拟环境时报 libexpat 错误，改用 [uv](https://docs.astral.sh/uv/)：
+  `uv venv --seed --python 3.12 ~/voicelog-venv`，再用它的 pip 安装 `requirements.txt`。
+- 声纹门的模型从 HuggingFace 下载。连不上时声纹门放行所有声音，其余功能不受影响。
 
-## 配置要点(`config.yaml`)
-- `vault_path`:文字稿写哪。默认本项目「声音日志/」;接 Obsidian 改成 vault 路径。
-- `model`:本地模型目录绝对路径(large-v3,最准);或填 HF 仓库名让它联网下。
-- `input_device`:麦克风。`null`=系统默认,或填编号/名字片段(DJI 接收器真名是 `"Wireless Mic Rx"`)。
-- `language`:`zh`,中英混说可留空自动检测。
-- `timezone`:**留空=跟随系统本地(出差跟着走);或填 IANA 名(`Asia/Shanghai` 等)钉死**。决定时间戳与「当天」归属。
-- `initial_prompt`:术语偏置表,抬高 `Claude/Obsidian/MCP…` 的先验(修同音/混说误识),顺带压繁体。
-- `replace`:精确纠错(识别结果→正确写法)。ASCII 词按词边界匹配(`Cloud→Claude` 不误伤 iCloud/Cloudflare)。
-- `drop_phrases`:额外要丢弃的「幻觉套话」(whisper 在噪声上冒的字幕水印)。
-- `fallback_path`:vault 在外置盘上、盘掉线时,转写改写到这里(内置盘),**一个字都不丢**;菜单栏转 🟠 提示。
+## 原理
+
+麦克风 → Silero VAD 判断一句话的起止 → 停顿约 0.7 秒算一句结束 → 过时长、响度、声纹三道门 → 本机模型识别 → 清洗与纠错 → 追加进当天笔记。
+声音只在内存里，识别完即丢弃。识别以整句为单位，所以文字在说完一两秒后才出现。
+
+## 配置
+
+首次运行时由 `config.example.yaml` 复制出 `voicelog/config.yaml`，每一项都有注释。改完几秒内生效，不必重启。
+
+- `vault_path`：笔记写到哪里，默认在桌面的「言壤语音日志」。接 Obsidian 就填库里的文件夹。
+- `model`：`auto` 使用在菜单里下载的模型；也可填本地模型目录或 HuggingFace 仓库名。
+- `input_device`：`null` 跟随系统，或编号、名字片段（DJI 接收器叫 `Wireless Mic Rx`）。
+- `timezone`：留空跟随系统；填 `Asia/Shanghai` 这类名字则固定不变。
+- `replace`：错词 → 正词。英文按整词匹配，`Cloud` 改成 `Claude` 不影响 iCloud。
+- `fallback_path`：外置盘断开时先写到这里，接回后自动并回。
 
 ## 菜单栏图标
-🎙 正常 · ⏸ 已暂停 · 🟠 外置盘掉线(写到备用盘) · ⚠️ 出错(看 `logs/err.log`)
 
-## 夜间整理(手动配方,非内置功能)
-应用本身**没有**这个按钮——这是一条你想用时自己走的手动流程:把当天 `声音日志/YYYY-MM-DD.md`
-连同 `claude_prompt.md` 贴给 Claude,生成「产品日志 / 开发者日志 / 推文」。
-完全由你手动发起;这一步会把当天**文字**发给 Claude 云端,核心录音转写永远本地、永不上传。
+正常时是单色的麦克风图标。需要留意时旁边多一个符号：⏸ 已暂停 · 🟠 外置盘断开，正写到备用文件夹 · ⚠️ 出错，原因见 `voicelog/logs/`。

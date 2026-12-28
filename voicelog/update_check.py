@@ -3,8 +3,8 @@
 """
 [INPUT]: 依赖标准库 urllib/json/re；GitHub Releases API
 [OUTPUT]: 对外提供 latest_version()/is_newer()/parse_version()/RELEASES_PAGE/REPO
-[POS]: 跨平台「更新提示」中枢，被 voicelog_menubar.py(mac) 与 voicelog_win.py(win) 在后台线程调用。
-       只查不装——给提示 + 跳下载页，零签名/重启风险。版本比较是纯函数，便于单测。
+[POS]: 查有没有新版，由 engine 与 voicelog_win 在后台线程里调用。只查不装，安装由 auto_update 或下载页完成。
+       版本比较是纯函数。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 设计哲学：更新检查器只能帮到「已装了它的版本」，所以越早上线越值钱。本模块只负责

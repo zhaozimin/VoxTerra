@@ -4,7 +4,7 @@ import AppKit
 /*
  * [INPUT]: 依赖 SwiftUI.Shape/Path、AppKit.NSImage、Bundle.main 的 Contents/Resources 资源
  * [OUTPUT]: 对外提供 SVGPath(Shape)、BrandIcon(View)、Brand 路径常量、Asset 资源加载器
- * [POS]: mac/YanRang 图标层，1:1 还原 desktop/src/components/ui/brand-icons.tsx 与 app-icon.png
+ * [POS]: 界面的图标层：品牌图标是矢量路径，任意尺寸清晰、可染色；应用图标读资源图片
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 

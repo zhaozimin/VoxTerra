@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 导出 diarize 子包公共接口(models / media_time / align_merge / voiceprint_db / pipeline / writer)
-[OUTPUT]: 对外提供离线长音频声纹分离、实时锚点校准与单文件融合的全部核心能力入口
-[POS]: voicelog/diarize 领域包入口；与实时引擎 voicelog_menubar.py 物理隔离，供 batch_worker.py 与单元测试导入
+[INPUT]: 依赖同包 align_merge / media_time / voiceprint_db
+[OUTPUT]: 对外转出对时、合并、录音时刻推断与声纹名录的公共名字
+[POS]: voicelog/diarize 的包入口，只含轻量的纯逻辑。要加载模型的 pipeline、speaker_model 由使用者自己导入
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from .media_time import TimeResolution, epoch_to_bj, resolve_media_time

@@ -3,7 +3,7 @@ import SwiftUI
 /*
  * [INPUT]: 依赖 SwiftUI/AppKit、Color 令牌
  * [OUTPUT]: 对外提供 card()/clickable() 修饰器、BreathingDot、StatTile、ConfigRow
- * [POS]: mac/YanRang 复用组件层，承载 shadcn Card/状态点/统计块的原生等价物
+ * [POS]: 各页面共用的小组件：卡片底座、可点元素的手型与悬停反馈、状态点、统计块、配置行
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import AppKit

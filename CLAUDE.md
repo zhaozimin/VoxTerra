@@ -1,56 +1,55 @@
-# 言壤（VoiceLog）— 本地实时语音日志（macOS 菜单栏 lite + SwiftUI 完整版 / Windows 测试版）
-引擎 Python 3.12(uv) + mlx-whisper + silero-vad + speechbrain(ECAPA) + sounddevice + rumps；**前端 Swift/SwiftUI（macOS V1 旗舰，mac/）**；Windows 用 faster-whisper(CT2) + pystray
+# 言壤（VoiceLog）— 本地实时语音日志，macOS 应用
+引擎 Python 3.12 + mlx-whisper / SenseVoice(sherpa-onnx) + Silero VAD + SpeechBrain ECAPA · 分人 Pyannote 3.0 + CAM++ · 界面 Swift 5.9 + SwiftUI · 运行于 macOS 14 以上、Apple 芯片
 
-把贴身 DJI Mic Mini 的语音实时转成当天 Markdown 日志。**音频绝不写盘，文字不上传**，全本地。
+把说的话实时写进当天的 Markdown 笔记，也把录音文件按说话人转写进同一份笔记。识别全部在本机完成。
+实时的声音不写盘，文字不上传。转写录音文件时，为每个说话人留几段 6 秒以内的试听片段，存在笔记旁的 `.meta/clips/`。
 
 <branding>
 中文品牌名「言壤」，英文 VoiceLog。二者分工：
-  显示名(用户所见) = 言壤 —— i18n 的 app_name(zh)、CFBundleName/CFBundleDisplayName、DMG 卷名、Windows 开始菜单/控制面板。
-  机器名(稳定不可改) = VoiceLog —— .app/dmg/exe 磁盘与下载文件名、可执行名、安装目录、
+  显示名(用户所见) = 言壤 —— i18n 的 app_name(zh)、CFBundleName/CFBundleDisplayName、DMG 卷名、装进「应用程序」的 言壤.app。
+  机器名(稳定不变) = VoiceLog —— 构建出的 .app、发布资产名、引擎可执行名、
     bundle id `com.zhaozimin.voicelog`、数据目录 `~/Library/Application Support/VoiceLog`。
-铁律：机器名一旦改动 → 老用户数据/授权全失联。改名只动显示层，永不动机器层。
+老用户的数据与麦克风授权都认机器名。改名只动显示名；机器名由 `tests/test_repo.py` 锁定。
 </branding>
 
 <directory>
-voicelog/  - 引擎+菜单栏外壳 (实时引擎 voicelog_menubar.py + 独立离线批处理 Worker batch_worker.py 与 diarize/ 声纹分离融合包 + 模型/更新/i18n)
-mac/       - **原生 SwiftUI 完整版（V1 旗舰）** (Sources/YanRang/*.swift：统一工具栏窗口+四页+菜单栏托盘+注册浮层；用 Process 拉起 voicelog headless 引擎作 sidecar；SPM 构建)
-desktop/   - 已废弃 Tauri 版 (Rust/JS，历史存档，被 mac/ SwiftUI 取代，不再维护)
-tests/     - 行为锚点 (标准库 unittest，钉死纯逻辑：版本比较/模型四态/下载续传锚点/自动更新/i18n/粘贴)
-launchd/   - 开机自启：plist 与装载脚本 (登录即常驻，开发机自用)
-packaging/ - 分发打包 (macos: PyInstaller+签名+公证→.dmg(build-app.sh 嫁接 SwiftUI)；windows: Inno Setup CI 构建→.exe 测试版)
-.github/   - GitHub Actions (build-windows.yml：标准构建发 Release；build-windows-offline.yml：含模型离线版)
-docs/      - README 视觉资产 + 交付快照 (logo.png 与按日期固化的自包含 HTML 审计/方案文档，不承载运行时状态)
+voicelog/  - Python 侧：实时引擎、离线进程、菜单栏外壳（2 个子目录：diarize/ 离线转写，assets/ 图标原件）
+mac/       - SwiftUI 界面，成品的主入口；拉起并看管 Python 侧的进程
+tests/     - Python 与仓库结构的测试；contract/ 是两种语言共同遵守的数据样例
+packaging/ - 构建安装包：macos/ 打包、签名、公证；windows/ 已停止维护
+launchd/   - 从源码运行时的开机自启模板
+.github/   - GitHub Actions：代码门禁，Windows 构建
+docs/      - README 插图与方案文档
 </directory>
 
 <config>
-README.md                  - 项目说明与快速上手
-CHANGELOG.md               - 变更日志 (版本规则：小改 +0.1，大改 +1.0)
-LICENSE                    - 许可证
-本地24h语音日志系统-部署方案.md - 完整设计与部署方案
-交给ClaudeCode-部署指令.md  - 给 Agent 的一键部署指令
-.gitignore                 - 忽略 venv/模型/声纹档/logs
+README.md    - 产品说明、下载与配置
+CHANGELOG.md - 变更日志（小改 +0.1，大改 +1.0）
+LICENSE      - MIT 许可证
+ruff.toml    - Python 代码检查的规则
+.gitignore   - 不入库的内容：个人配置、语音笔记、模型、构建产物
 </config>
 
 <runtime>
-venv:   ~/voicelog-venv (uv hermetic CPython 3.12，绕开 Homebrew libexpat ABI 坑)
-模型:   ~/voicelog-models/ (whisper-large-v3-mlx 用 aria2 直拉；ecapa 声纹模型 HF 缓存)
-声纹档: ~/voicelog-models/speaker_profile.npy (注册后生成)
-输出:   config.yaml 的 vault_path (默认外置 PCIe SSD，掉线回退 ~/voicelog-fallback)
+成品的数据目录 `~/Library/Application Support/VoiceLog`：
+  config.yaml · models/ · logs/ · state.json · commands/ · voiceprints.sqlite · 离线进度与断点 · 进程锁
+从源码运行：虚拟环境 `~/voicelog-venv`；config.yaml、models/、logs/ 改放 `voicelog/`，其余仍在数据目录
+声纹：实时引擎的本人声纹 `~/voicelog-models/speaker_profile.npy`；离线转写的名录 voiceprints.sqlite
+笔记：config.yaml 的 vault_path 下每天一份 `YYYY-MM-DD.md`，离线档案在其旁的 `.meta/`；外置盘离线时写 `~/voicelog-fallback`
+VOICELOG_DATA_DIR 把整个数据目录改到别处，测试与演练都用它
 </runtime>
 
 <release>
-发布仪式 —— 每次更新都按此套路推送，缺一不可：
-1. 版本号(+0.1 小改 / +1.0 大改)：引擎 `voicelog/voicelog_menubar.py` 的 VERSION 与 `packaging/macos/VoiceLog.spec` 同步；SwiftUI 壳 `mac/bundle.sh`。
-2. 记账：`CHANGELOG.md` 顶部加版本条目(病根 + 修法)。
-3. 文档同构：改哪层同步哪层 CLAUDE.md(GEB 协议，禁孤立变更)。
-4. 提交+推送：`git push origin main` → 打 `vX.Y.Z` tag 并 push。
-5. 构建 macOS：`packaging/macos/build-app.sh`(PyInstaller 引擎 + 嫁接 SwiftUI + 由内向外深签 → `dist/VoiceLog-<ver>.dmg`)。
-6. 公证：`packaging/macos/notarize.sh`(账号持有人 Apple ID + App 专用密码；开发者协议须保持已签，否则 403)。过线 = `stapler validate` 通过 + `spctl` 显 `Notarized Developer ID`。
-7. 发布到 GitHub —— **统一 Latest release(铁律)**：一个 release 同带双平台包，资产**固定名** `VoiceLog-macOS.dmg` + `VoiceLog-Windows.exe`(无版本号)；`gh release create vX.Y.Z --latest`(非 prerelease)。Windows：CI 在 `vX.Y-win` tag 产出 `VoiceLog-Windows.exe`，手动取下挂进本统一 release。
-8. 官网下载链接写死、永拉最新：`releases/latest/download/VoiceLog-macOS.dmg`、`.../VoiceLog-Windows.exe`。
-9. 装机自检：旧 App 改名备份(`.bak-preXXXX`) → 装新版 → 验 `state.json` 的 version + 心跳。
-铁律：未公证不发正式版；两平台包必同处**一个非 prerelease 的 Latest** release(`latest` 只认一个非预发布)；Windows 版本号与 macOS 独立演进；机器名/bundle id 永不改。
-[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+1. 版本号：只改 `voicelog/engine.py` 的 VERSION。应用包、DMG、界面都由它生成。
+2. 记账：`CHANGELOG.md` 顶部加一条，写明病根与修法。
+3. 文档：改到哪层，同步哪层的 CLAUDE.md。
+4. 推送：`git push origin main`，打 `vX.Y.0` 标签并推送。
+5. 构建：`packaging/macos/build.sh` → `dist/言壤-<版本>.dmg`。
+6. 公证：`packaging/macos/notarize.sh`。开发者协议须在有效期内，否则 Apple 返回 403。
+7. 发布：DMG 改名为 `VoiceLog-macOS.dmg`，挂到标签对应的 Release，设为 Latest，不勾选 prerelease。
+8. 自检：旧应用改名备份，装新版，看 `state.json` 的 version 与 heartbeat。
+正式版都经过公证。官网下载链接固定为 `releases/latest/download/VoiceLog-macOS.dmg`，它只认 Latest。
+模型文件挂在 `models` 标签的 Release 上，与应用版本无关。Windows 已停止维护，不随版本发布。
 </release>
 
 法则: 极简·稳定·导航·版本精确。音频即用即弃，单向数据流，门控便宜的先拦。

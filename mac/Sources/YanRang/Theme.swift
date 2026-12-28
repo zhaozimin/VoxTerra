@@ -4,7 +4,7 @@ import AppKit
 /*
  * [INPUT]: 依赖 SwiftUI.Color / AppKit.NSColor
  * [OUTPUT]: 对外提供全套语义色令牌（随系统明暗自动切换，精确 Figma hex）
- * [POS]: mac/YanRang 设计层根基，1:1 复刻 desktop/src/index.css 的 :root / .dark 令牌
+ * [POS]: 界面颜色的唯一来源，各页面只用这里的名字，不写颜色值
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 

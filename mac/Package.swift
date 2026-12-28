@@ -1,34 +1,32 @@
 // swift-tools-version:5.9
+/*
+ * [INPUT]: 依赖 SwiftPM 5.9 以上、macOS 14 SDK；源码在 Sources/，测试在 Tests/
+ * [OUTPUT]: 库 YanRangUI(全部界面代码)、可执行文件 YanRang(一句入口)、测试 YanRangUITests
+ * [POS]: 界面的编译清单，packaging/macos/common.sh 与 Xcode 都从这里编译
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import PackageDescription
 
 let package = Package(
     name: "YanRang",
     platforms: [.macOS(.v14)],
-    // ── products 声明 YanRangUI 为 library product ──
-    // 关键：Xcode 为每个 library product 生成独立 scheme；
-    // 预览系统使用 YanRangUI scheme（库 target）而非 YanRang scheme（可执行 target），
-    // 绕过 Xcode 17 JIT 预览对可执行 target 强制要求 ENABLE_DEBUG_DYLIB 的限制。
+    // Xcode 不能预览可执行 target 里的界面，所以界面代码单独成库；可执行文件直接静态链接这些代码，不依赖这个动态库
     products: [
         .library(name: "YanRangUI", type: .dynamic, targets: ["YanRangUI"])
     ],
     targets: [
-        // ── 库 target：全部 UI/引擎代码 ──
         .target(
             name: "YanRangUI",
             path: "Sources/YanRang",
-            // Resources 不走 SPM(故意不生成 Bundle.module)：手工组装的 .app 里 Bundle.module 访问器
-            // 找不到资源包会 fatalError 杀进程(分发即崩)。改由 packaging/macos/common.sh 平铺 PNG 进
-            // Contents/Resources, 运行期统一走 Bundle.main —— 单一真相源, 不崩。
+            // 图片由 packaging/macos/common.sh 平铺进 Contents/Resources，运行时经 Bundle.main 读取。
+            // SwiftPM 生成的 Bundle.module 在自己组装的 .app 里找不到资源包，会直接结束进程
             exclude: ["Resources"]
         ),
-        // ── 可执行 target：极薄入口 ──
-        // 仅 main.swift 一句 YanRangApp.main()。产物名仍为 YanRang(bundle.sh 依赖此名)。
         .executableTarget(
             name: "YanRang",
             dependencies: ["YanRangUI"],
             path: "Sources/YanRangApp"
         ),
-        // ── 测试：只用临时目录与假的子进程，不碰真实日志、不开麦克风 ──
         .testTarget(
             name: "YanRangUITests",
             dependencies: ["YanRangUI"],

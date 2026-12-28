@@ -3,8 +3,8 @@
 """
 [INPUT]: 依赖 AppKit(PyObjC) 的 NSWindow/NSTextView/NSProgressIndicator/NSApp 等；依赖 ui_common 的 BtnTarget/make_label/make_rich_label/字体颜色
 [OUTPUT]: 对外提供 EnrollWindow 类(两阶段：须知→开始→采集；update/finish/close)
-[POS]: voicelog 的声纹注册 UI 面(PyObjC/Cocoa)。两阶段引导：先「须知页」(本地/隐私说明 + 开始按钮，不录音)，
-       用户点「开始」后才切到「朗读页」并正式开始录音。纯展示层，采集逻辑在主文件 Recorder.enroll，进度由 rumps.Timer 喂。
+[POS]: 菜单栏版的声纹注册窗。两阶段引导：先「须知页」(本地/隐私说明 + 开始按钮，不录音)，
+       用户点「开始」后才切到「朗读页」并正式开始录音。纯展示层，采集在 recorder.Recorder.enroll，进度由 menubar_shell 定时送来。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 为什么两阶段：弹窗即录会让用户没反应过来。先须知后开始，既给用户准备时间，又用「用户须知」打消隐私顾虑。
