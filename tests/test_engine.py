@@ -292,9 +292,9 @@ class TestGates(RecorderCase):
         return self.eng._tally.read("2026-05-20")
 
     def test_clicks_and_far_sounds_are_dropped_before_recognition(self):
+        self.eng.settings.change(min_rms_dbfs=-20.0)
         now = FakeMic.current.feed(T0, say(1, 0.032), hush(1))                  # 一声响
         FakeMic.current.feed(now, say(1, 1) * 0.55, hush(1))                    # 太轻：-31 dB
-        self.eng.settings.change(min_rms_dbfs=-20.0)
         self.assertTrue(wait_until(lambda: self.tally() == (0, 2)), self.tally())
         self.asr.assert_not_called()
 

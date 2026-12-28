@@ -28,6 +28,9 @@ class TestJunk(unittest.TestCase):
             "谢谢大家今天过来，我们先看一下上周的数据",
             "感谢观看这一段的同学给我提了意见",
             "哈哈哈哈哈",
+            "我当过两年字幕志愿者",
+            "字幕志愿者招募的事你跟进一下",
+            "明镜高悬四个字挂在正中间",
             "对",
             "3.14",
         ):
@@ -38,6 +41,7 @@ class TestJunk(unittest.TestCase):
         for text in (
             "", "。。。", "……", "慢慢慢慢慢慢慢慢慢慢", "谢谢观看", "谢谢大家！", "Thank you for watching.",
             "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", "好，字幕由Amara.org社区提供",
+            "请不吝点赞 订阅 转发 打赏支持明镜与点点\ufffd", "字幕志愿者 李宗盛", "明镜需要您的支持 欢迎订阅明镜。",
             "我们走吧" * 12, "the the the the the the the the the the the the",
         ):
             with self.subTest(text=text):

@@ -4,7 +4,7 @@
 [INPUT]: 依赖标准库 re/functools/zlib，及可选 pypinyin(纯 Python MIT，缺失时中文拼音纠偏优雅降级为跳过，ASCII 词仍生效)
 [OUTPUT]: 对外提供 clean_rules / clean_terms / ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript /
           norm_text / is_looped / is_junk / clean_transcript
-[POS]: voicelog 唯一的转写后处理真相源，被实时引擎(voicelog_menubar.py、voicelog_win.py)与离线批处理(diarize/pipeline.py)共用。
+[POS]: voicelog 唯一的转写后处理真相源，被实时记录(recorder)与离线转写(diarize/pipeline)共用；asr 借用 norm_text 比较两次识别。
        先判废(复读、字幕水印、只剩标点)，再做「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
@@ -204,10 +204,13 @@ def polish_transcript(
 
 
 # ---------------- 判废：识别器在静音与噪声上凭空写出的内容 ----------------
-# 字幕水印很长、几乎不会真的说出口，句中出现即判废；短套话真有人会说，只在整句恰好等于它时判废。
+# 字幕水印很长、几乎不会真的说出口，句中出现它的开头即判废(识别可能在半句上停下)；
+# 短套话真有人会说，只在整句恰好等于它时判废。
 _WATERMARKS = (
     "优优独播剧场YoYo Television Series Exclusive",
     "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
+    "請不吝點贊 訂閱 轉發 打賞支持明鏡與點點欄目",
+    "明镜需要您的支持 欢迎订阅明镜",
     "字幕由Amara.org社区提供",
     "由Amara.org社群提供的字幕",
     "本字幕由观众提供",
@@ -225,7 +228,8 @@ def norm_text(s: str) -> str:
     return "".join(ch.lower() for ch in s or "" if ch.isalnum())
 
 
-_WATERMARKS_N = tuple(norm_text(s) for s in _WATERMARKS)
+_WATERMARKS_N = tuple(norm_text(s)[:10] for s in _WATERMARKS)
+_CREDIT_RE = re.compile(r"\W*(?:中文)?字幕志愿者\s+\w{2,4}\W*")         # 「字幕志愿者 某某」，姓名每次不同
 _STOCK_PHRASES_N = frozenset(norm_text(s) for s in _STOCK_PHRASES)
 
 
@@ -251,7 +255,7 @@ def is_junk(text: str, extra_phrases: Iterable[str] | None = None) -> bool:
     n = norm_text(text)
     if not n or is_looped(text):
         return True
-    if n in _STOCK_PHRASES_N or any(w in n for w in _WATERMARKS_N):
+    if n in _STOCK_PHRASES_N or any(w in n for w in _WATERMARKS_N) or _CREDIT_RE.fullmatch(text):
         return True
     for raw in extra_phrases or ():
         p = norm_text(str(raw))
