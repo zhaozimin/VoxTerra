@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 re/functools，及可选 pypinyin(纯 Python MIT，缺失时中文拼音纠偏优雅降级为跳过，ASCII 词仍生效)
-[OUTPUT]: 对外提供 ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript
-[POS]: voicelog 唯一的转写后处理真相源，被实时引擎(voicelog_menubar.py)与离线批处理(diarize/pipeline.py)共用，
-       同时承载「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」两种模式。
+[INPUT]: 依赖标准库 re/functools/zlib，及可选 pypinyin(纯 Python MIT，缺失时中文拼音纠偏优雅降级为跳过，ASCII 词仍生效)
+[OUTPUT]: 对外提供 clean_rules / clean_terms / ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript /
+          norm_text / is_looped / is_junk
+[POS]: voicelog 唯一的转写后处理真相源，被实时引擎(voicelog_menubar.py、voicelog_win.py)与离线批处理(diarize/pipeline.py)共用。
+       先判废(复读、字幕水印、只剩标点)，再做「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
 
 import functools
 import re
-from typing import Mapping, Sequence
+import zlib
+from typing import Any, Iterable, Mapping, Sequence
 
 try:
     from pypinyin import Style as _PinyinStyle
@@ -23,14 +25,42 @@ except Exception:  # pragma: no cover - 极简无 pypinyin 环境优雅降级
 _CJK_RE = re.compile(r"^[\u4e00-\u9fff]+$")
 
 
+def clean_rules(raw: Any) -> dict[str, str]:
+    """配置里的纠错表 → {错词: 正词}。YAML 会把 9、true、空值解析成数字、布尔与 None，这里统一成文字。"""
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(k): "" if v is None else str(v) for k, v in raw.items() if k is not None and str(k).strip()}
+
+
+def clean_terms(raw: Any) -> list[str]:
+    """配置里的词库 → 去空、去重、保序的文字列表。"""
+    if isinstance(raw, str) or not isinstance(raw, Iterable):
+        raw = [raw] if raw else []
+    return list(dict.fromkeys(str(t).strip() for t in raw if t is not None and str(t).strip()))
+
+
 def ascii_elastic_pat(k: str) -> str:
-    """ASCII 键 → 弹性词边界正则：字母数字按序匹配，字符间容忍任意空白/连字符；
-    首尾用非字母数字零宽断言守住词边界，防止 Cloud→Claude 误伤 iCloud/Cloudflare。"""
-    chars = re.findall(r"[A-Za-z0-9]", k)
-    if not chars:
+    """ASCII 键 → 弹性词边界正则。字母数字按序匹配，字符间容忍空白与连字符；
+    夹在中间的符号可有可无(Node.js 也认 nodejs)，首尾的符号必须出现(C++ 不认单独的 C，.NET 不认 NET)。
+    首尾再用非字母数字零宽断言守住词边界，防止 Cloud→Claude 误伤 iCloud/Cloudflare。"""
+    key = k.strip()
+    if not re.search(r"[A-Za-z0-9]", key):
         return re.escape(k)
-    core = r"[\s\-]*".join(re.escape(c) for c in chars)
-    return rf"(?<![A-Za-z0-9])(?:{core})(?![A-Za-z0-9])"
+    lead, core, tail = re.fullmatch(r"([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)", key, re.S).groups()
+    pieces: list[str] = []
+    between = ""
+    for ch in core:
+        if not ch.isalnum():
+            between += ch
+            continue
+        if pieces:
+            symbols = "".join(sorted(set(between) - set(" \t-")))
+            pieces.append(rf"[\s\-{re.escape(symbols)}]*")
+        pieces.append(re.escape(ch))
+        between = ""
+    head = "".join(re.escape(c) + r"\s*" for c in lead if not c.isspace())
+    foot = "".join(r"\s*" + re.escape(c) for c in tail if not c.isspace())
+    return rf"(?<![A-Za-z0-9]){head}(?:{''.join(pieces)}){foot}(?![A-Za-z0-9])"
 
 
 def apply_replace_rules(text: str, rules: Mapping[str, str] | None) -> str:
@@ -38,10 +68,10 @@ def apply_replace_rules(text: str, rules: Mapping[str, str] | None) -> str:
     if not rules or not text:
         return text
     out = text
-    for k, v in rules.items():
-        if not k or k == v:
+    for k, v in clean_rules(rules).items():
+        if k == v:
             continue
-        if k.isascii() and k.strip():
+        if k.isascii():
             flags = re.IGNORECASE if k == k.lower() else 0
             out = re.sub(ascii_elastic_pat(k), lambda _m, val=v: val, out, flags=flags)
         else:
@@ -137,27 +167,16 @@ def apply_terms(text: str, terms: Sequence[str] | None) -> str:
       · 长词优先匹配，绝不级联覆盖。"""
     if not terms or not text:
         return text
-
-    cleaned_terms: list[str] = []
-    seen: set[str] = set()
-    for raw in terms:
-        t = str(raw).strip()
-        if t and t not in seen:
-            seen.add(t)
-            cleaned_terms.append(t)
-    if not cleaned_terms:
-        return text
-
     # 长词优先，避免「Claude」抢先盖掉「Claude Code」
-    cleaned_terms.sort(key=len, reverse=True)
+    cleaned_terms = sorted(clean_terms(terms), key=len, reverse=True)
 
     out = text
     cjk_terms: list[str] = []
     for t in cleaned_terms:
         if t.isascii():
-            alnum = re.findall(r"[A-Za-z0-9]", t)
-            # 防误伤：跳过单字母与纯小写两字母短词(如 in/to/on)，放行 AI/UI/MCP/Obsidian/Claude Code
-            if len(alnum) < 2 or (len(alnum) == 2 and t == t.lower()):
+            solid = re.findall(r"[^\s\-]", t)
+            # 防误伤：跳过单字母与纯小写两字母短词(如 in/to/on)，放行 AI/UI/MCP/C++/Claude Code
+            if len(solid) < 2 or (len(solid) == 2 and t == t.lower()):
                 continue
             out = re.sub(ascii_elastic_pat(t), lambda _m, val=t: val, out, flags=re.IGNORECASE)
         elif _CJK_RE.match(t) and len(t) >= 2:
@@ -182,3 +201,60 @@ def polish_transcript(
     out = apply_replace_rules(text, rules)
     out = apply_terms(out, terms)
     return out
+
+
+# ---------------- 判废：识别器在静音与噪声上凭空写出的内容 ----------------
+# 字幕水印很长、几乎不会真的说出口，句中出现即判废；短套话真有人会说，只在整句恰好等于它时判废。
+_WATERMARKS = (
+    "优优独播剧场YoYo Television Series Exclusive",
+    "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目",
+    "字幕由Amara.org社区提供",
+    "由Amara.org社群提供的字幕",
+    "本字幕由观众提供",
+)
+_STOCK_PHRASES = (
+    "明镜与点点栏目", "请订阅我的频道", "请订阅频道", "字幕制作", "下集再见",
+    "谢谢观看", "感谢观看", "谢谢收看", "感谢收看", "谢谢大家",
+    "Thank you for watching", "Thanks for watching",
+)
+_TOKEN_RE = re.compile(r"[a-z0-9]+|[^\W_]")
+
+
+def norm_text(s: str) -> str:
+    """只留字母数字汉字并转小写，抹掉标点与空白的差异。"""
+    return "".join(ch.lower() for ch in s or "" if ch.isalnum())
+
+
+_WATERMARKS_N = tuple(norm_text(s) for s in _WATERMARKS)
+_STOCK_PHRASES_N = frozenset(norm_text(s) for s in _STOCK_PHRASES)
+
+
+def is_looped(text: str) -> bool:
+    """识别器锁进自我复读(「慢慢慢…」、整句重复几十遍)。内容不可枚举，只能看文本自身的结构：
+      · 同一个字连续 8 次以上(留出「慢慢慢慢慢」这种正常强调；数字除外，一亿写出来就有 8 个 0)；
+      · 12 个词以上而不同的词不到四分之一。汉字按字计，英文按单词计：字母只有 26 个，按字母计会把正常长句误判成复读；
+      · 30 字以上且 zlib 压缩比超过 3(自然语言约 1.2~2.5)。"""
+    n = norm_text(text)
+    if re.search(r"(\D)\1{7,}", n):
+        return True
+    tokens = _TOKEN_RE.findall((text or "").lower())
+    if len(tokens) >= 12 and len(set(tokens)) / len(tokens) < 0.25:
+        return True
+    if len(n) >= 30:
+        raw = n.encode("utf-8")
+        return len(raw) / len(zlib.compress(raw)) > 3.0
+    return False
+
+
+def is_junk(text: str, extra_phrases: Iterable[str] | None = None) -> bool:
+    """这句转写是否应丢弃：只剩标点、复读、字幕水印，或命中用户自填的套话(8 字以上按包含判断)。"""
+    n = norm_text(text)
+    if not n or is_looped(text):
+        return True
+    if n in _STOCK_PHRASES_N or any(w in n for w in _WATERMARKS_N):
+        return True
+    for raw in extra_phrases or ():
+        p = norm_text(str(raw))
+        if p and (n == p or (len(p) >= 8 and p in n)):
+            return True
+    return False
