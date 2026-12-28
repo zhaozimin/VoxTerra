@@ -36,19 +36,15 @@ from diarize.media_time import (  # noqa: E402
     parse_filename_time,
     resolve_media_time,
 )
+from diarize.audio_io import fast_file_fingerprint, write_wav_16k  # noqa: E402
 from diarize.pipeline import (  # noqa: E402
     BatchPipeline,
     FilePipelineSummary,
     PipelineConfig,
     PipelineOutput,
-    apply_replace_rules,
-    compact_speech_regions,
-    is_junk_text,
-    map_compact_to_original,
-    write_wav_16k,
 )
+from diarize.turns import compact_speech_regions, map_compact_to_original  # noqa: E402
 from diarize.voiceprint_db import (  # noqa: E402
-    DEFAULT_MODEL_TAG,
     VoiceprintDB,
     cluster_unknown_embeddings,
     index_to_letters,
@@ -362,17 +358,18 @@ class TestCompactionAndWriterLifecycle(unittest.TestCase):
             # 构造一个临时假源音频文件，用于验证 D4 安全删除
             src_audio = root / "REC_20261225_141400.mp3"
             src_audio.write_bytes(b"fake-mp3-data" * 100)
+            fid = fast_file_fingerprint(src_audio)
             start_ep = _bj_epoch(2026, 12, 25, 14, 14, 0)
 
             out = PipelineOutput(
                 turns=[
-                    OfflineTurn("t1", "fid1", 65.0, 72.0, start_ep + 65.0, "me", "我", "白天先测试一下合并逻辑。", is_self=True),
-                    OfflineTurn("t2", "fid1", 75.0, 82.0, start_ep + 75.0, "cluster:A", "说话人 A", "我是老王，明天继续聊。", is_self=False),
-                    OfflineTurn("t3", "fid1", 90.0, 95.0, start_ep + 90.0, "cluster:B", "说话人 B", "门口路人喊了一嗓子。", is_self=False),
+                    OfflineTurn("t1", fid, 65.0, 72.0, start_ep + 65.0, "me", "我", "白天先测试一下合并逻辑。", is_self=True),
+                    OfflineTurn("t2", fid, 75.0, 82.0, start_ep + 75.0, "cluster:A", "说话人 A", "我是老王，明天继续聊。", is_self=False),
+                    OfflineTurn("t3", fid, 90.0, 95.0, start_ep + 90.0, "cluster:B", "说话人 B", "门口路人喊了一嗓子。", is_self=False),
                 ],
                 files=[
                     FilePipelineSummary(
-                        file_id="fid1",
+                        file_id=fid,
                         source_path=str(src_audio),
                         time_resolution=TimeResolution(start_ep, 300.0, "filename", "high"),
                         raw_duration_sec=300.0,
@@ -423,29 +420,28 @@ class TestCompactionAndWriterLifecycle(unittest.TestCase):
 
             # 5. 0 秒跨午夜时间重算：把 14:14 改到 23:59:30 → t1/t2 自动迁移到 2026-12-26！
             new_start = _bj_epoch(2026, 12, 25, 23, 59, 30)
-            rc = recalibrate_file_time(vault, "2026-12-25", "fid1", new_start)
+            rc = recalibrate_file_time(vault, "2026-12-25", fid, new_start)
             self.assertIn("2026-12-26", rc["affected_days"])
             md_next = day_md_path(vault, "2026-12-26").read_text(encoding="utf-8")
             self.assertIn("- **00:00:35** [我] 白天先测试一下合并逻辑。", md_next)
             self.assertIn("- **00:00:45** [老王] 我是老王，明天继续聊。", md_next)
 
             # 6. D4 安全清理：校验落盘完整后才删除源文件并打标
-            deleted = batch_worker._verify_durable_commit_and_cleanup(
-                [src_audio], res1, vault, delete_source=True
-            )
-            self.assertEqual(deleted, [str(src_audio)])
+            deleted, kept = batch_worker.clean_sources(out.files, vault)
+            self.assertEqual((deleted, kept), ([str(src_audio)], []))
             self.assertFalse(src_audio.exists())
-            sess = load_session(vault, "2026-12-25")
-            self.assertTrue(sess["files"]["fid1"]["source_deleted"])
+            self.assertTrue(load_session(vault, "2026-12-26")["files"][fid]["source_deleted"])
+            # 录音整段搬去了 26 日，25 日的档案里不再留它的空壳
+            self.assertNotIn(fid, load_session(vault, "2026-12-25")["files"])
 
     def test_replace_and_junk_parity(self):
-        from text_polish import apply_terms, polish_transcript
+        from text_polish import apply_replace_rules, apply_terms, is_junk, polish_transcript
 
         rules = {"webcoding": "vibe-Coding", "Cloud": "Claude", "延绕": "言壤"}
         self.assertEqual(apply_replace_rules("用 web-coding 写 延绕 和 iCloud", rules), "用 vibe-Coding 写 言壤 和 iCloud")
-        self.assertTrue(is_junk_text("谢谢观看"))
-        self.assertTrue(is_junk_text("慢慢慢慢慢慢慢慢"))
-        self.assertFalse(is_junk_text("今天把离线引擎跑通了"))
+        self.assertTrue(is_junk("谢谢观看"))
+        self.assertTrue(is_junk("慢慢慢慢慢慢慢慢"))
+        self.assertFalse(is_junk("今天把离线引擎跑通了"))
 
         # 专有名称关键词（单写词条）：2字严格同音 + ≥3字平翘舌/前后鼻音 + ASCII 大小写/连字符归一
         terms = ["言壤", "声纹", "赵子民", "柳比歇夫", "Obsidian", "Claude Code", "Claude", "MCP", "AI"]
