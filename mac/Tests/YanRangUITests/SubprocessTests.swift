@@ -99,7 +99,7 @@ final class EngineLauncherTests: TempDirCase {
         try publish(["schema": 1])
         let launcher = try launcher("sleep 5")
         launcher.start()
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .seconds(1))              // 留足时间：电脑忙的时候，多起的那个也得来得及露面
         XCTAssertEqual(starts, 0, "2.0 的引擎还在记录，再起一个会每句写两遍")
         try publish(["schema": 1, "heartbeat": Date().timeIntervalSince1970 - 10])
         await eventually("它停下后接手") { starts == 1 }

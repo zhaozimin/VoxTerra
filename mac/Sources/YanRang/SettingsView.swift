@@ -265,8 +265,7 @@ private struct SavedLabel: View {
 //  无 .id() 的 switch 同步销毁，AppKit 拆解带焦点的文本系统(辞 first responder /
 //  注销输入法会话 / 拆 TextKit)会顶住主线程数秒。这里在 dismantleNSView 里【先让窗口
 //  交出 first responder、断 delegate，再让视图被回收】，把被动同步拆解提前到可控时机。
-//  与仓库既有「NSViewRepresentable 包 NSView」一脉(PulseDotRep/NavCenterer/
-//  WindowConfigurator，及 voicelog/replace_ui 的原生 NSTextView)。
+//  与仓库既有「NSViewRepresentable 包 NSView」一脉(PulseDotRep / WindowConfigurator)。
 //  updateNSView 的 `tv.string != text` 守卫断开 textDidChange→text→updateNSView 回环。
 // ============================================================================
 private struct KeywordsEditor: NSViewRepresentable {

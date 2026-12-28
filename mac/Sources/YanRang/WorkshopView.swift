@@ -317,6 +317,7 @@ struct WorkshopView: View {
                         SpeakerWorkbenchRow(dateKey: s.dateKey, speaker: sp)
                     }
                 }
+                .id(s.dateKey)          // 每天各有各的「说话人 A」：换一天就清掉没提交的姓名
             }
             .padding(16)
             .card()

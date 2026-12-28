@@ -113,7 +113,7 @@ struct RecordingInbox: Sendable {
             guard (try fm.attributesOfItem(atPath: half.path)[.size] as? Int64) == r.size else {
                 throw OfflineWorker.Failure(reason: "没有拷完整")
             }
-            // 没有内嵌时间的录音，靠这两个时刻推算是几点录的
+            // 没有内嵌时间的录音，靠这两个时刻推算是几点录的；从 exFAT 的盘拷来时，系统会把建立时刻换成修改时刻
             try fm.setAttributes([.creationDate: r.created, .modificationDate: r.changed], ofItemAtPath: half.path)
             try fm.moveItem(at: half, to: Self.vacant(r.file.lastPathComponent, in: folder))
         } catch {

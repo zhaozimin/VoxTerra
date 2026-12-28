@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 // ============================================================================
-//  六个页面（新增：离线工坊 + 声纹名录）
+//  六个页面
 // ============================================================================
 enum Page: CaseIterable, Identifiable {
     case home, history, workshop, contacts, settings, about
@@ -142,7 +142,7 @@ struct RootView: View {
     }
 }
 
-/// 顶栏高度（64pt：顶栏胶囊距窗口上沿留足 14pt 呼吸空间，红绿灯 / 言壤 v2.0 / 居中导航胶囊 / 运行状态丸共 y = 32pt 水平中线）
+/// 顶栏高度（64pt：顶栏胶囊距窗口上沿留足 14pt 呼吸空间，红绿灯 / 言壤与版本号 / 居中导航胶囊 / 运行状态丸共 y = 32pt 水平中线）
 private let kTopBarHeight: CGFloat = 64
 
 // 全宽一体顶栏：底层空白可拖拽窗口，中层左右品牌+状态丸（左右均与下方内容卡 20pt 网格线对齐），顶层六页胶囊全窗绝对居中。

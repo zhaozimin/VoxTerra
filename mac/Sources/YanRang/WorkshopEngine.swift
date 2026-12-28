@@ -71,6 +71,7 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var workerPID: pid_t?
     private var cancelled = false
     private var quitting = false
+    private var skipped = ""                // 起步时跳过了哪些录音，和这一批的结果一起告诉用户
     private var micRecorder: NativeMicRecorder?
     private var pausedForReading = false
     private var player: AVAudioPlayer?
@@ -185,8 +186,13 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func startNext() {
         guard running == nil, engine.modelReady, let worker else { return }
-        let ready = batches.map { $0.filter(FileManager.default.fileExists) }.filter { !$0.isEmpty }
-        if ready != batches { batches = ready }                     // 排队期间删掉或挪走的录音
+        let ready = batches.map { $0.filter(FileManager.default.fileExists) }
+        let gone = batches.joined().count - ready.joined().count
+        if gone > 0 {
+            batches = ready.filter { !$0.isEmpty }
+            skipped = "排队的录音里有 \(gone) 个已经不在原处，跳过了。"
+            noticeBanner = skipped
+        }
         let source: Source = batches.isEmpty ? .inbox : .picked
         let files = source == .picked ? batches[0] : held ? [] : inbox.waiting.map(\.path)
         guard !files.isEmpty else { return }
@@ -240,7 +246,8 @@ final class WorkshopEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func report(_ result: RunResult, from source: Source) {
-        noticeBanner = result.detail + "。"
+        noticeBanner = result.detail + "。" + skipped
+        skipped = ""
         if source == .inbox { result.kept_sources.forEach { inbox.keep(URL(fileURLWithPath: $0.source)) } }
         let problems = result.kept_sources.isEmpty ? result.warnings
             : result.kept_sources.map { "\(($0.source as NSString).lastPathComponent)：\($0.reason)" }

@@ -1,10 +1,11 @@
+import os
 import XCTest
 @testable import YanRangUI
 
 /*
  * [INPUT]: 依赖 Support 的临时目录与内存偏好；被测 RecordingInbox
  * [OUTPUT]: 可执行测试——外接盘的录音不漏拷、不重拷、不留半截，收件夹如实反映还有什么没做
- * [POS]: 离线工坊进料口的行为锚点；用普通文件夹扮演 U 盘
+ * [POS]: 离线工坊进料口的行为锚点；用普通文件夹扮演 U 盘，录音时刻一项用真的 exFAT 磁盘映像
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 final class RecordingInboxTests: TempDirCase {
@@ -27,11 +28,10 @@ final class RecordingInboxTests: TempDirCase {
         let made = Date(timeIntervalSince1970: 1_798_000_000), changed = made.addingTimeInterval(3600)
         try FileManager.default.setAttributes([.creationDate: made, .modificationDate: changed],
                                               ofItemAtPath: stick.appendingPathComponent("RECORD/REC_1.wav").path)
-        var steps: [[Int]] = []
-        let lock = NSLock()
-        let haul = inbox.collect(from: stick) { done, total in lock.withLock { steps.append([done, total]) } }
+        let steps = OSAllocatedUnfairLock(initialState: [[Int]]())
+        let haul = inbox.collect(from: stick) { done, total in steps.withLock { $0.append([done, total]) } }
         XCTAssertEqual(haul, .init(copied: 2, problem: ""))
-        XCTAssertEqual(steps, [[0, 2], [1, 2]])
+        XCTAssertEqual(steps.withLock { $0 }, [[0, 2], [1, 2]])
         XCTAssertEqual(names(inbox.waiting), ["REC_1.wav", "REC_2.MP3"])
         let copy = try FileManager.default.attributesOfItem(atPath: inbox.waiting[0].path)
         XCTAssertEqual([copy[.creationDate] as? Date, copy[.modificationDate] as? Date], [made, changed])
@@ -40,6 +40,29 @@ final class RecordingInboxTests: TempDirCase {
         XCTAssertEqual(inbox.collect(from: stick) { _, _ in }, .init(), "拷过的不再拷，哪怕副本已经不在")
         try record("RECORD/REC_1.wav", "b", size: 6000)                     // 录音笔用同一个名字录了新的
         XCTAssertEqual(inbox.collect(from: stick) { _, _ in }.copied, 1)
+    }
+
+    /// U 盘与录音笔多是 exFAT，系统从那里拷文件会把建立时刻换成修改时刻；没有内嵌时间的录音全靠它推算是几点开始录的。
+    func testRecordingTimesSurviveTheTripFromARealStick() throws {
+        let image = dir.appendingPathComponent("stick.dmg"), mount = dir.appendingPathComponent("mount")
+        func hdiutil(_ args: String...) throws -> Bool {
+            let p = Process()
+            (p.executableURL, p.arguments) = (URL(fileURLWithPath: "/usr/bin/hdiutil"), args + ["-quiet"])
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }
+        guard try hdiutil("create", "-size", "10m", "-fs", "ExFAT", "-volname", "YANRANGTEST", image.path),
+              try hdiutil("attach", image.path, "-nobrowse", "-mountpoint", mount.path) else { throw XCTSkip("这台电脑挂不上磁盘映像") }
+        defer { _ = try? hdiutil("detach", mount.path, "-force") }
+        let file = mount.appendingPathComponent("REC_1.mp3")
+        try Data(repeating: 1, count: 5000).write(to: file)
+        let made = Date(timeIntervalSince1970: 1_798_000_000), changed = made.addingTimeInterval(3600)
+        try FileManager.default.setAttributes([.creationDate: made, .modificationDate: changed], ofItemAtPath: file.path)
+
+        XCTAssertEqual(inbox.collect(from: mount) { _, _ in }, .init(copied: 1, problem: ""))
+        let copy = try FileManager.default.attributesOfItem(atPath: XCTUnwrap(inbox.waiting.first).path)
+        XCTAssertEqual([copy[.creationDate] as? Date, copy[.modificationDate] as? Date], [made, changed])
     }
 
     func testRecordingsWithTheSameNameAreBothKept() throws {

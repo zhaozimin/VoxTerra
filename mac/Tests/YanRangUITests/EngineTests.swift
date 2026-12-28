@@ -132,6 +132,12 @@ final class EngineTests: TempDirCase {
         try write("- **09:00** 第一句\n- **09:05:10** [我] 离线合并进来的\n", to: "vault/2026-12-28.md")
         beat(engine)
         await eventually("看到合并后的内容") { engine.today.map(\.text) == ["第一句", "[我] 离线合并进来的"] }
+        let note = try FileHandle(forWritingTo: dir.appendingPathComponent("vault/2026-12-28.md"))      // 就地改写，文件夹的修改时刻不变
+        try note.seekToEnd()
+        try note.write(contentsOf: Data("- **09:06** 自己在别处补的\n".utf8))
+        try note.close()
+        beat(engine)
+        await eventually("看到别处的改动") { engine.today.last?.text == "自己在别处补的" }
         let old = await engine.lines(on: "2026-12-01")
         XCTAssertEqual(old.map(\.text), ["旧的"])
     }

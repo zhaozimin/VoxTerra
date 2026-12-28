@@ -12,7 +12,7 @@ final class WorkshopEngineTests: TempDirCase {
     private let defaults = MemoryDefaults()
 
     /// 假的离线进程：run 时把每个录音记进 done，并按 --delete-source 删掉；名字带「坏」的留下，带「慢」的不停。
-    private static let runs = """
+    private nonisolated static let runs = """
     if [[ "$1" == speakers ]]; then echo '[]'; exit 0; fi
     printf '%s\\n' "$*" >> $DIR/calls
     kept=""
@@ -121,6 +121,7 @@ final class WorkshopEngineTests: TempDirCase {
         _ = try recording("还在.mp3")
         let workshop = try workshop()
         await eventually("只做还在的") { done() == ["还在.mp3"] && !workshop.isRunning }
+        XCTAssertEqual(workshop.noticeBanner, "已写入 1 天的笔记，共 3 句。排队的录音里有 1 个已经不在原处，跳过了。")
         XCTAssertEqual(workshop.queued, 0)
     }
 

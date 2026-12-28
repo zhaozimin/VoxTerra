@@ -73,7 +73,8 @@ final class ContractTests: TempDirCase {
     func testSessionFileIsRead() async throws {
         try write(json: try contract("session.json"), to: "vault/.meta/2026-12-25.session.json")
         try write("", to: "vault/.meta/clips/20261225-230000/cluster_A_1.wav")
-        let sessions = await SessionReader().load(vault: dir.appendingPathComponent("vault"))
+        let reader = SessionReader(), vault = try XCTUnwrap(dir).appendingPathComponent("vault")
+        let sessions = await reader.load(vault: vault)
 
         let day = try XCTUnwrap(sessions.first)
         XCTAssertEqual([day.dateKey, day.anchorReason], ["2026-12-25", "与 18 句实时记录对上"])
@@ -83,6 +84,12 @@ final class ContractTests: TempDirCase {
         XCTAssertEqual(day.speakers.map(\.id), ["me", "cluster:A", "contact:ab12"])
         XCTAssertEqual(day.speakers.map(\.turnCount), [12, 30, 5])
         // 笔记文件夹搬过家，切片仍按 .meta/clips 里的位置找到
-        XCTAssertEqual(day.speakers[1].clips.map(\.clipPath), [dir.appendingPathComponent("vault/.meta/clips/20261225-230000/cluster_A_1.wav").path])
+        XCTAssertEqual(day.speakers[1].clips.map(\.clipPath), [vault.appendingPathComponent(".meta/clips/20261225-230000/cluster_A_1.wav").path])
+
+        var changed = try contractObject("session.json")
+        changed["merge_stats"] = ["overlap_merged": 3, "live_only_kept": 40, "offline_other_added": 9, "total_rendered": 99]
+        try write(json: changed, to: "vault/.meta/2026-12-25.session.json")
+        let again = await reader.load(vault: vault)
+        XCTAssertEqual(again.first?.totalRendered, 99, "改名、重跑之后要读到新内容")
     }
 }
