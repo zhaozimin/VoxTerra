@@ -1,6 +1,7 @@
 # ===== 个人配置 / 脱敏（绝不上传）=====
 # config.yaml 含个人路径，公开的是 config.example.yaml
 voicelog/config.yaml
+voicelog/config.yaml.*
 # 生成的 plist 含 /Users/<你> 绝对路径，由 install.sh 从 .template 生成
 launchd/com.six.voicelog.menubar.plist
 
