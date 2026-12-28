@@ -210,13 +210,13 @@ class TestDownloadModel(unittest.TestCase):
 class TestAutoUpdate(unittest.TestCase):
     def test_asset_url_mac(self):
         u = auto_update.asset_url("0.9.4", "mac")
-        self.assertEqual(u, "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-0.9.4.dmg")
+        self.assertEqual(u, "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-macOS.dmg")
         self.assertEqual(auto_update.asset_url("v0.9.4", "mac"), u)   # 容忍 v 前缀
 
     def test_asset_url_win(self):
         self.assertEqual(
             auto_update.asset_url("0.9.4", "win"),
-            "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4-win-beta/VoiceLog-0.9.4-Setup.exe")
+            "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-Windows.exe")
 
     def test_app_bundle_root(self):
         self.assertEqual(
@@ -269,7 +269,7 @@ class TestI18nParity(unittest.TestCase):
 
 
 # ============================================================================
-#  关键词窗口 Cmd+V 粘贴(macOS + pyobjc 才跑,否则跳过)
+#  参数卡片与关键词窗口(macOS + pyobjc 才跑,否则跳过)
 # ============================================================================
 @unittest.skipUnless(sys.platform == "darwin", "settings_ui 经 ui_common 依赖 AppKit")
 class TestSettingsQuantize(unittest.TestCase):
@@ -287,26 +287,43 @@ class TestSettingsQuantize(unittest.TestCase):
         self.assertIsInstance(su._quantize(ms, 317), int)
         self.assertEqual(set(su.DEFAULTS), {p[0] for p in su.PARAMS})
 
+    def test_shown_value_is_the_real_value(self):
+        try:
+            import settings_ui as su
+        except Exception as e:
+            self.skipTest(f"pyobjc 不可用: {e}")
+        for spec in su.PARAMS:
+            low, high, step = spec[2:5]
+            for i in range(round((high - low) / step) + 1):
+                value = su._quantize(spec, low + i * step)
+                self.assertAlmostEqual(float(su._fmt(spec, value)), value, places=6, msg=spec[0])
+
 
 @unittest.skipUnless(sys.platform == "darwin", "AppKit 仅 macOS")
 class TestPasteKeyWindow(unittest.TestCase):
-    def test_cmd_v_pastes(self):
+    def test_cmd_v_reaches_the_focused_text_box(self):
+        """只查粘贴指令有没有送到有焦点的文本框；文本框换成替身，不碰系统剪贴板，那是跑测试的人正在用的。"""
         try:
-            from AppKit import (NSApplication, NSPasteboard, NSPasteboardTypeString, NSEvent,
-                                NSEventTypeKeyDown, NSEventModifierFlagCommand)
+            from AppKit import NSApplication, NSEvent, NSEventModifierFlagCommand, NSEventTypeKeyDown, NSTextView
             import replace_ui
         except Exception as e:
             self.skipTest(f"pyobjc 不可用: {e}")
+        pasted = []
+
+        class PasteProbe(NSTextView):
+            def paste_(self, sender):
+                pasted.append(True)
+
         NSApplication.sharedApplication()
-        pb = NSPasteboard.generalPasteboard(); pb.clearContents()
-        pb.setString_forType_("PASTE_OK", NSPasteboardTypeString)
         w = replace_ui.ReplaceWindow("orig\n")
-        w.win.makeFirstResponder_(w.tv)
+        probe = PasteProbe.alloc().initWithFrame_(((0, 0), (100, 20)))
+        w.win.contentView().addSubview_(probe)
+        self.assertTrue(w.win.makeFirstResponder_(probe))
         ev = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
             NSEventTypeKeyDown, (0, 0), NSEventModifierFlagCommand, 0,
             w.win.windowNumber(), None, "v", "v", False, 9)
         self.assertTrue(bool(w.win.performKeyEquivalent_(ev)))
-        self.assertIn("PASTE_OK", str(w.tv.string()))
+        self.assertEqual(pasted, [True])
 
 
 if __name__ == "__main__":

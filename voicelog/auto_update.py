@@ -20,18 +20,15 @@ import update_check
 
 TEAM_ID = "NNB86K8P8S"   # Developer ID Application: Zimin Zhao —— 只认本人签名的更新包
 _DL_BASE = f"https://github.com/{update_check.REPO}/releases/download"
+_ASSETS = {"mac": "VoiceLog-macOS.dmg", "win": "VoiceLog-Windows.exe"}      # 每个版本都用同样的文件名，官网下载按钮也指向它们
 
 
 # ============================================================================
 #  纯函数：下载地址拼装 / 从可执行路径推 .app 根（可单测）
 # ============================================================================
 def asset_url(version: str, plat: str) -> str:
-    """版本号 → 在线安装包下载直链。命名须与发布脚本一致。
-    mac: tag v{ver} 的 VoiceLog-{ver}.dmg；win: tag v{ver}-win-beta 的 VoiceLog-{ver}-Setup.exe。"""
-    v = version.lstrip("vV")
-    if plat == "win":
-        return f"{_DL_BASE}/v{v}-win-beta/VoiceLog-{v}-Setup.exe"
-    return f"{_DL_BASE}/v{v}/VoiceLog-{v}.dmg"
+    """版本号 → 在线安装包下载直链。mac 与 win 的安装包在同一个 release 里。"""
+    return f"{_DL_BASE}/v{version.lstrip('vV')}/{_ASSETS[plat]}"
 
 
 def app_bundle_root(executable: str):

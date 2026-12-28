@@ -51,7 +51,7 @@ def _fmt(spec, val):
     _, _, lo, hi, step, _, is_int, *_ = spec
     if is_int:
         return str(int(round(val)))
-    return f"{val:.2f}" if step < 0.05 else f"{val:.1f}"
+    return f"{val:.2f}" if step < 0.1 else f"{val:.1f}"
 
 
 def _quantize(spec, val):

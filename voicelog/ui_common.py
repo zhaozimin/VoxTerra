@@ -8,6 +8,8 @@
 
 所有 AppKit 操作必须在主线程调用(由 rumps 菜单回调 / rumps.Timer 保证)。
 """
+import logging
+
 import objc
 from AppKit import (
     NSWindow, NSTextField, NSFont, NSColor, NSApp,
@@ -17,6 +19,8 @@ from AppKit import (
     NSEventModifierFlagCommand, NSEventModifierFlagShift,
 )
 from Foundation import NSObject, NSAttributedString, NSMutableAttributedString
+
+log = logging.getLogger("voicelog")
 
 
 # ============================================================================
@@ -117,8 +121,8 @@ class BtnTarget(NSObject):
         try:
             if self._cb:
                 self._cb()
-        except Exception:
-            pass
+        except Exception:                   # 异常不能穿回 AppKit，会让整个应用退出
+            log.exception("按钮动作出错")
 
 
 def make_label(frame, text: str, size: float):
