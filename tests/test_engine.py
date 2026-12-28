@@ -22,7 +22,7 @@ import numpy as np
 from silero_vad import VADIterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine_case import RecorderCase, TempDirCase, wait_until  # noqa: E402  先导入它：它负责把 voicelog 加进搜索路径
+from engine_case import ROOT, RecorderCase, TempDirCase, wait_until  # noqa: E402  先导入它：它负责把 voicelog 加进搜索路径
 
 import asr  # noqa: E402
 import engine as engine_module  # noqa: E402
@@ -325,7 +325,7 @@ class TestEnroll(RecorderCase):
 
     def test_only_reading_counts_and_nothing_goes_into_the_note(self):
         now = FakeMic.current.feed(T0, say(1, 2))                               # 正说着话就点了注册
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(now, hush(3), say(2, 11))
         self.assertTrue(wait_until(lambda: not self.eng.state["enrolling"]))
         self.assertEqual((self.eng.state["enroll_result"], self.eng.state["enrolled"]), ("ok", True))
@@ -337,32 +337,32 @@ class TestEnroll(RecorderCase):
         computing = threading.Event()
         self.eng.recorder.speaker.enroll = mock.Mock(side_effect=lambda wav: computing.wait(10))
         self.addCleanup(computing.set)
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(T0, say(1, 11))
         self.assertTrue(wait_until(lambda: self.eng.recorder.speaker.enroll.called))
         FakeMic.current.feed(T0 + 60, say(2, 1), hush(1))
         self.wait_lines("- **10:01** 第2句话。")
 
     def test_too_little_reading_is_refused(self):
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(T0, say(1, 2))
         self.assertTrue(wait_until(lambda: self.eng.state["enroll_result"] == "fail"))
         self.assertIn("朗读", self.eng.state["enroll_error"])
         self.eng.recorder.speaker.enroll.assert_not_called()
 
     def test_cancel_then_restart_is_a_fresh_round(self):
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(T0, say(1, 9))
-        self.eng.execute("cancel_enroll", {})
+        self.eng.recorder.cancel_enroll()
         self.assertEqual((self.eng.state["enrolling"], self.eng.state["enroll_result"]), (False, "cancelled"))
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(T0, say(2, 10.5))
         self.assertTrue(wait_until(lambda: self.eng.state["enroll_result"] == "ok"))
         self.assertAlmostEqual(self.enrolled_sec, 10.5, delta=0.1, msg="上一轮的声音不能混进来")
 
     def test_an_error_never_leaves_the_window_hanging(self):
         self.eng.recorder.speaker.enroll = mock.Mock(side_effect=MemoryError)
-        self.eng.execute("enroll", {})
+        self.eng.recorder.enroll()
         FakeMic.current.feed(T0, say(1, 11))
         self.assertTrue(wait_until(lambda: self.eng.state["enroll_result"] == "fail"))
         self.assertFalse(self.eng.state["enrolling"])
@@ -578,10 +578,24 @@ class TestBridge(TempDirCase):
     def test_stale_momentary_commands_are_skipped(self):
         b = Bridge(self.dir)
         old = time.time() - 3600
-        self.put("1.json", cmd="enroll", ts=old)
+        self.put("1.json", cmd="open_config", ts=old)
         self.put("2.json", cmd="set_timezone", args={"tz": "Asia/Tokyo"}, ts=old)
-        self.put("3.json", cmd="enroll", ts=time.time())
-        self.assertEqual([c for c, _ in b.take()], ["set_timezone", "enroll"])
+        self.put("3.json", cmd="open_config", ts=time.time())
+        self.assertEqual([c for c, _ in b.take()], ["set_timezone", "open_config"])
+
+    def test_says_how_far_it_has_got(self):
+        def stamp(sec):
+            return f"{(time.time() + sec) * 1000:.0f}-000001"
+        early, soon, broken = stamp(-60), stamp(1), stamp(2)
+        self.put(early + ".json", cmd="pause")
+        b = Bridge(self.dir)
+        b.take()
+        self.assertGreater(b.done, early, "启动前就发出的命令，第一次取走后都算执行过")
+        self.assertLess(b.done, soon, "还没取走的不能算")
+        self.put(soon + ".json", cmd="resume")
+        (self.dir / "commands" / (broken + ".json")).write_text("{坏的", encoding="utf-8")
+        b.take()
+        self.assertEqual(b.done, broken, "读不懂的也要算过去，否则界面永远等不到")
 
     def test_unreadable_state_counts_as_none(self):
         b = Bridge(self.dir)
@@ -622,6 +636,33 @@ class TestEngine(RecorderCase):
         eng.publish()
         state = json.loads((self.dir / "state.json").read_text(encoding="utf-8"))
         self.assertEqual((state["sink"], state["issue"]["code"]), ("fallback", "on_fallback"))
+        self.assertTrue(state["today_file"].startswith(str(self.dir / "备用")), "界面显示的是正在写的那一份")
+
+    def test_a_voiceprint_recorded_elsewhere_takes_effect_at_once(self):
+        # 在应用里录「我的声音」时，写声纹文件的是离线进程
+        eng = engine_module.Engine(self.dir, self.dir)
+        eng.refresh()
+        self.assertFalse(eng.state["enrolled"])
+        gate, voice = eng.recorder.speaker, np.eye(192)[0]
+        gate.profile_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(gate.profile_path, voice)
+        eng.refresh()
+        self.assertTrue(eng.state["enrolled"])
+        np.testing.assert_array_equal(gate.ref, voice)
+        gate.profile_path.unlink()
+        eng.refresh()
+        self.assertFalse(eng.state["enrolled"])
+
+    def test_a_gate_that_lets_everyone_in_is_reported(self):
+        eng = self.start()
+        eng.execute("speaker_gate", {"on": True})
+        gate = eng.recorder.speaker
+        gate.ref = np.eye(192)[0]
+        with mock.patch.object(gate, "available", return_value=True), \
+                mock.patch.object(gate, "_model", side_effect=OSError("连不上")):
+            FakeMic.current.feed(T0, say(1, 2), hush(1))
+            self.wait_lines("- **10:00** 第1句话。")
+        self.assertEqual(eng.issue(), ("gate_down", "OSError: 连不上"))
 
     def test_update_check_tells_failure_from_up_to_date(self):
         eng = self.start()
@@ -630,6 +671,49 @@ class TestEngine(RecorderCase):
                 eng.execute("check_update", {})
                 self.assertTrue(wait_until(lambda: not eng.state["update_checking"]))
             self.assertEqual((eng.state["update_failed"], eng.state["update_latest"]), (failed, latest))
+
+
+# ============================================================================
+#  与 SwiftUI 界面的约定：tests/contract 里的样例两边共用，mac/Tests 用同一份检验界面那一侧
+# ============================================================================
+class TestContract(RecorderCase):
+    def sample(self, name):
+        return json.loads((ROOT / "tests" / "contract" / name).read_text(encoding="utf-8"))
+
+    def shape(self, value):
+        """只留结构与类型：对象看键，数组看元素，数字不分整数小数，空值算「可以没有」。"""
+        if isinstance(value, dict):
+            return {k: self.shape(v) for k, v in value.items()}
+        return "number" if type(value) in (int, float) else type(value).__name__
+
+    def test_published_state_has_the_agreed_fields(self):
+        eng = self.start()
+        eng.state.update(model_dl_id="small", model_result="fail", model_result_id="base", update_latest="2.2")
+        eng.refresh()
+        eng.publish()
+        published = json.loads((self.dir / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.shape(published), self.shape(self.sample("state.json")))
+
+    def test_every_agreed_command_works_and_no_other_exists(self):
+        eng = self.start()
+        orders = self.sample("commands.json")
+        self.assertEqual({o["cmd"] for o in orders}, {n[4:] for n in dir(eng) if n.startswith("_do_")})
+        with mock.patch.object(engine_module.log, "error") as unknown, \
+                mock.patch.object(engine_module.log, "exception") as failed, \
+                mock.patch.object(engine_module.subprocess, "run") as opened, \
+                mock.patch.object(engine_module.update_check, "latest_version", return_value=None), \
+                mock.patch.object(model_center, "download_model", return_value=False):
+            for o in orders:
+                args = {"path": str(self.dir / "新位置")} if o["cmd"] == "set_vault" else o["args"]
+                eng.execute(o["cmd"], args)
+            self.assertTrue(wait_until(lambda: eng.state["update_checked"]))
+        self.assertEqual((unknown.call_args_list, failed.call_args_list), ([], []))
+        self.assertEqual(opened.call_args[0][0][:2], ["open", "-t"])
+        s = eng.settings
+        self.assertEqual((s.timezone, s.ui_language, s.primary_language, s.secondary_language),
+                         ("Asia/Tokyo", "en", "ja", ""))
+        self.assertEqual((s.params.vad_threshold, s.params.min_speech_ms), (0.65, 250))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@
 [INPUT]: 依赖标准库 argparse/json/subprocess/threading 等、numpy；依赖 diarize 子包(管线、写回、声纹名录、模型)、
          asr(识别模型与提示词)、config_store(配置)、day_note(默认笔记目录)、storage(数据目录、锁、原子写)、i18n(识别语言)
 [OUTPUT]: 命令行入口 main：run / enroll-self / speakers / rename / rename-contact / delete-speaker / hide / recalibrate /
-          ensure-models / ensure-sensevoice；运行进度写入数据目录的 batch_state.json
+          ensure-models；运行进度写入数据目录的 batch_state.json
 [POS]: 言壤的离线进程，与实时引擎各跑各的，只共用数据目录与笔记锁。结果以 JSON 写到标准输出；
        失败时退出码非 0，标准错误最后一行是「[错误] 」开头、可以直接给用户看的原因。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -324,17 +324,13 @@ def cmd_enroll_self(args: argparse.Namespace) -> int:
         speaker_id = db.upsert_speaker(name, role="contact")
         db.add_samples(speaker_id, voices, model_tag=DEFAULT_MODEL_TAG, source_date=today)
 
-    live_synced = False
-    if name == SELF_SPEAKER_NAME and args.sync_ecapa:   # 同一段朗读顺带登记到实时声纹门，用户只需录一次
+    result = {"ok": True, "speaker_id": speaker_id, "name": name, "samples_added": len(voices)}
+    if name == SELF_SPEAKER_NAME and args.sync_live:    # 同一段朗读顺带登记到实时声纹门，用户只需录一次
         from speaker import DEFAULT_PROFILE, SpeakerGate
 
         gate = SpeakerGate(str(_settings(args).cfg.get("speaker_profile") or DEFAULT_PROFILE))
-        live_synced = gate.available() and gate.enroll(speech)
-        if not live_synced:
-            print(f"[提醒] 实时声纹没有更新：{gate.last_err or '缺少声纹组件'}", file=sys.stderr)
-    return _print({
-        "ok": True, "speaker_id": speaker_id, "name": name, "samples_added": len(voices), "ecapa_synced": live_synced,
-    })
+        result["live_error"] = "" if gate.enroll(speech) else gate.last_err     # 这一半没成，离线那一半照样算数
+    return _print(result)
 
 
 def cmd_speakers(args: argparse.Namespace) -> int:
@@ -382,16 +378,6 @@ def cmd_ensure_models(args: argparse.Namespace) -> int:
     return _print({"ok": True, "already_ready": ready_before, **{k: str(v) for k, v in paths.items()}})
 
 
-def cmd_ensure_sensevoice(args: argparse.Namespace) -> int:
-    import transcribe_sensevoice
-
-    dest = transcribe_sensevoice.ensure_sensevoice_model(
-        Path(args.dest) if args.dest else None,
-        progress_cb=lambda p: print(json.dumps({"model": "sensevoice", "pct": round(p * 100, 1)}), flush=True),
-    )
-    return _print({"ok": True, "path": str(dest)})
-
-
 # ---------------------------------------------------------------------------
 #  命令行
 # ---------------------------------------------------------------------------
@@ -420,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
     es = sub.add_parser("enroll-self", help="从录音登记本人或熟人的声纹")
     es.add_argument("audio", help="15-30 秒清晰语音")
     es.add_argument("--name", default=SELF_SPEAKER_NAME, help="姓名，默认本人")
-    es.add_argument("--sync-ecapa", action="store_true", help="登记本人时一并更新实时声纹门")
+    es.add_argument("--sync-live", action="store_true", help="登记本人时一并更新实时声纹门")
     es.set_defaults(func=cmd_enroll_self)
 
     sub.add_parser("speakers", help="列出声纹名录").set_defaults(func=cmd_speakers)
@@ -455,9 +441,6 @@ def build_parser() -> argparse.ArgumentParser:
     cal.set_defaults(func=cmd_recalibrate)
 
     sub.add_parser("ensure-models", help="下载并校验分声模型").set_defaults(func=cmd_ensure_models)
-    sv = sub.add_parser("ensure-sensevoice", help="下载并校验 SenseVoice 识别模型")
-    sv.add_argument("--dest", default="", help="目标目录")
-    sv.set_defaults(func=cmd_ensure_sensevoice)
     return p
 
 

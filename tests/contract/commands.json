@@ -1,0 +1,18 @@
+[
+  {"cmd": "pause", "args": {}},
+  {"cmd": "resume", "args": {}},
+  {"cmd": "speaker_gate", "args": {"on": false}},
+  {"cmd": "set_vault", "args": {"path": "/Volumes/日志盘/日志"}},
+  {"cmd": "set_timezone", "args": {"tz": "Asia/Tokyo"}},
+  {"cmd": "set_language", "args": {"ui": "en"}},
+  {"cmd": "set_language", "args": {"primary": "ja"}},
+  {"cmd": "set_language", "args": {"secondary": ""}},
+  {"cmd": "save_keywords", "args": {"text": "克劳德 = Claude\nObsidian"}},
+  {"cmd": "set_params", "args": {"vad_threshold": 0.65, "min_speech_ms": 250}},
+  {"cmd": "model_download", "args": {"id": "small"}},
+  {"cmd": "model_cancel", "args": {}},
+  {"cmd": "model_use", "args": {"id": "tiny"}},
+  {"cmd": "model_delete", "args": {"id": "tiny"}},
+  {"cmd": "open_config", "args": {}},
+  {"cmd": "check_update", "args": {}}
+]

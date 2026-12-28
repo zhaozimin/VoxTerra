@@ -16,8 +16,8 @@ from typing import Any
 
 from storage import atomic_write_text
 
-# 只在当下有意义的动作：引擎没在运行时点的，过了这么久再执行只会吓人一跳(比如开机就开始注册声纹)
-_MOMENTARY = {"enroll", "cancel_enroll", "model_cancel", "check_update", "open_config"}
+# 只在当下有意义的动作：引擎没在运行时点的，过了这么久再执行只会吓人一跳(比如开机就弹出一个编辑器)
+_MOMENTARY = {"model_cancel", "check_update", "open_config"}
 _MOMENTARY_SEC = 60.0
 
 
@@ -26,6 +26,9 @@ class Bridge:
         self.state_path = Path(root) / "state.json"
         self.commands_dir = Path(root) / "commands"
         self.commands_dir.mkdir(parents=True, exist_ok=True)
+        # 执行到哪一条了：文件名以毫秒时刻开头，不大于它的都执行过。界面据此知道自己刚发的那条生效没有。
+        # 从启动时刻算起：更早的要么上一台引擎已经执行，要么还在文件夹里，第一次 take 就会取走
+        self.done = f"{time.time() * 1000:.0f}"
 
     def last_state(self) -> dict[str, Any]:
         """上一次写出的状态；没有或读不懂时为空。"""
@@ -39,12 +42,13 @@ class Bridge:
         atomic_write_text(self.state_path, json.dumps(state, ensure_ascii=False), durable=False)
 
     def take(self) -> list[tuple[str, dict[str, Any]]]:
-        """取走全部待办命令。先删文件再交出，保证一条命令至多执行一次。"""
+        """取走全部待办命令。先删文件再交出，保证一条命令至多执行一次。取走后先执行、再 publish，done 才说得准。"""
         out: list[tuple[str, dict[str, Any]]] = []
         for path in sorted(self.commands_dir.glob("[!.]*.json")):
             try:
                 text = path.read_text(encoding="utf-8")
                 path.unlink()
+                self.done = max(self.done, path.stem)
                 order = json.loads(text)
                 name, args = str(order["cmd"]).strip(), order.get("args") or {}
                 sent_at = float(order.get("ts") or time.time())

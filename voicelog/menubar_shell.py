@@ -379,13 +379,10 @@ class VoiceLogApp(rumps.App):
         self.enroll_item.title = self._enroll_title()
 
     def _run_commands(self):
-        """执行 SwiftUI 界面发来的命令。只有「注册声音」走本外壳自己的窗口。"""
+        """执行 SwiftUI 界面发来的命令。"""
         commands = self.engine.bridge.take()
         for name, args in commands:
-            if name == "enroll":
-                self.do_enroll(None)
-            else:
-                self.engine.execute(name, args)
+            self.engine.execute(name, args)
         if commands:
             self._apply_language()
 

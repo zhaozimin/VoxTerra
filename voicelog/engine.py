@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖 settings / recorder / model_center / bridge / day_note 各司其职的部件；依赖 update_check 查新版、
-         storage 的 data_dir / file_lock、microphone 的授权查询
+         storage 的 data_dir、microphone 的授权查询、diarize.models 的分声模型就绪判定
 [OUTPUT]: 对外提供 VERSION、Engine、setup_log
 [POS]: 一台实时引擎：把设置、录音、模型、笔记接在一起，执行界面发来的命令，并定时写出界面要显示的状态。
        两种外壳(voicelog_menubar.py 的菜单栏与无界面)各持有一台，自己不含业务。
@@ -29,6 +29,7 @@ from asr import model_missing
 from bridge import Bridge
 from config_store import number
 from day_note import LiveNotebook, note_path
+from diarize.models import diarize_models_ready
 from model_center import ModelCenter
 from recorder import Recorder
 from settings import Params, Settings, parse_keywords
@@ -138,9 +139,11 @@ class Engine:
 
     # ---------------- 界面看到的状态 ----------------
     def refresh(self) -> None:
-        """每拍调用：读进别人改过的配置，把计数与麦克风状态放进 state。"""
+        """每拍调用：读进别人改过的配置与声纹，把计数与麦克风状态放进 state。"""
         if self.settings.refresh():
             self.recorder.retune()
+        self.recorder.speaker.refresh()
+        self.state["enrolled"] = self.recorder.speaker.enrolled
         self.state["count"], self.state["dropped"] = self._tally.read(self._day(self.settings.now()))
         self.state["live"] = self.recorder.live
 
@@ -161,6 +164,8 @@ class Engine:
             return "on_fallback", str(self.settings.vault)
         if rec.mic_silent and not rec.muted:
             return "mic_silent", ""
+        if rec.speaker_on and rec.speaker.enrolled and rec.speaker.last_err:
+            return "gate_down", rec.speaker.last_err
         if st["vault_rejected"]:
             return "vault_rejected", st["vault_rejected"]
         if self.settings.problem:
@@ -173,8 +178,10 @@ class Engine:
         """写出 state.json。字段与 mac/Sources/YanRang/Engine.swift 的 StateDTO 一一对应。"""
         st, rec, s = self.state, self.recorder, self.settings
         code, detail = self.issue()
+        today = self._day(s.now())
         self.bridge.publish({
             "schema": 2,
+            "done": self.bridge.done,
             "heartbeat": time.time() if running else 0,
             "pid": os.getpid(),
             "version": VERSION,
@@ -184,29 +191,21 @@ class Engine:
             "count": st["count"], "dropped": st["dropped"],
             "sink": st["sink"],
             "issue": {"code": code, "detail": detail},
-            "today_key": self._day(s.now()),
-            "today_file": str(self.today_note),
+            "today_key": today,
+            "today_file": str(note_path(s.fallback if st["sink"] == "fallback" else s.vault, today)),
             "model": {
-                "ready": not model_missing(self.models.current), "name": Path(self.models.current).name,
-                "managed": self.models.managed,
-                "downloading": st["model_dl"], "dl_id": st["model_dl_id"], "pct": st["model_pct"],
+                "ready": not model_missing(self.models.current),
+                "id": self.models.current_id, "name": Path(self.models.current).name,
+                "downloaded": self.models.downloaded, "diarize_ready": diarize_models_ready(),
+                "dl_id": st["model_dl_id"], "pct": st["model_pct"],
                 "result": st["model_result"], "result_id": st["model_result_id"],
             },
-            "speaker": {
-                "enrolled": st["enrolled"], "gate_on": rec.speaker_on, "error": rec.speaker.last_err,
-                "last_score": st["last_score"], "threshold": s.params.speaker_threshold,
-                "enrolling": st["enrolling"], "enroll_progress": st["enroll_progress"],
-                "enroll_voiced": st["enroll_voiced"], "enroll_quality": st["enroll_quality"],
-                "enroll_result": st["enroll_result"], "enroll_error": st["enroll_error"],
-            },
+            "speaker": {"enrolled": st["enrolled"], "gate_on": rec.speaker_on},
             "update": {
                 "checking": st["update_checking"], "checked": st["update_checked"],
                 "failed": st["update_failed"], "latest": st["update_latest"],
             },
-            "paths": {
-                "data_dir": str(self.data), "vault": str(s.vault),
-                "fallback": str(s.fallback), "config": str(s.path),
-            },
+            "vault": str(s.vault),
             "settings": s.view(),
         })
 
@@ -234,12 +233,6 @@ class Engine:
 
     def _do_speaker_gate(self, on: bool) -> None:
         self._change(speaker_gate=bool(on))
-
-    def _do_enroll(self) -> None:
-        self.recorder.enroll()
-
-    def _do_cancel_enroll(self) -> None:
-        self.recorder.cancel_enroll()
 
     def _do_set_vault(self, path: str) -> None:
         self.state["vault_rejected"] = "" if self.settings.set_vault(path) else path

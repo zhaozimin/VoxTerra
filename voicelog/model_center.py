@@ -32,11 +32,23 @@ class ModelCenter:
         self._reached: dict[str, int] = {}      # 各档上次下到百分之几，续传时从这里接着显示
         state.update(model_dl=False, model_dl_id=None, model_pct=0, model_result=None, model_result_id=None)
 
+    @property
+    def downloaded(self) -> list[str]:
+        """已经在本机、可以直接用的各档，含安装包自带的。"""
+        roots = (self._root, asr.bundled_models())
+        return [m for m in MODEL_IDS if any(model_ready(asr.model_dir(r, m)) for r in roots)]
+
     # ---------------- 正在用的模型 ----------------
     @property
     def current(self) -> str:
         """正在用的模型在哪：本地目录，或识别库能自己去取的仓库名。"""
         return asr.resolve_model(self._settings.cfg, self._root, asr.bundled_models())
+
+    @property
+    def current_id(self) -> str:
+        """正在用的是哪一档；配置里写了别的模型时为空。"""
+        name = Path(self.current).name
+        return next((m for m in MODEL_IDS if asr.model_dir(self._root, m).name == name), "")
 
     @property
     def managed(self) -> bool:

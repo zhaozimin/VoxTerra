@@ -356,6 +356,17 @@ class TestWorker(WorkerCase):
         code, _, last = self.worker("hide", "--date", "2026-12-25", "--speaker", "x")
         self.assertEqual((code, last.startswith("[错误] 没有找到 2026-12-25")), (1, True))
 
+    def test_enrolling_says_whether_the_live_gate_learned_the_voice_too(self):
+        path = self.record("我.wav", track(20, (1, 18)))
+        for error in ("", "连不上"):
+            gate = mock.Mock(last_err=error, **{"enroll.return_value": not error})
+            with mock.patch("speaker.SpeakerGate", return_value=gate), \
+                    mock.patch.object(batch_worker, "SherpaDiarizer"), \
+                    mock.patch.object(batch_worker, "speech_regions", loud_parts), \
+                    mock.patch.object(batch_worker, "voice_windows", return_value=[MY_VOICE]):
+                code, result, _ = self.worker("enroll-self", str(path), "--sync-live")
+            self.assertEqual((code, result["ok"], result["live_error"]), (0, True, error))
+
     def test_nothing_starts_without_the_disk_or_the_model(self):
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
         with mock.patch.object(batch_worker, "volume_ready", return_value=False):
