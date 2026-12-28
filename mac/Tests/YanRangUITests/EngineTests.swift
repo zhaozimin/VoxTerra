@@ -153,14 +153,28 @@ final class EngineTests: TempDirCase {
 
     func testUpdateStates() throws {
         for (update, expected) in [
-            (["checking": false, "checked": false, "failed": false, "latest": NSNull()] as [String: Any], UpdateState.unchecked),
-            (["checking": true, "checked": false, "failed": false, "latest": NSNull()], .checking),
-            (["checking": false, "checked": true, "failed": false, "latest": NSNull()], .upToDate),
-            (["checking": false, "checked": true, "failed": true, "latest": NSNull()], .failed),
+            (["checking": false, "checked": false, "failed": false, "latest": NSNull(), "mode": "none", "patch_available": ""] as [String: Any], UpdateState.unchecked),
+            (["checking": true, "checked": false, "failed": false, "latest": NSNull(), "mode": "none", "patch_available": ""], .checking),
+            (["checking": false, "checked": true, "failed": false, "latest": NSNull(), "mode": "none", "patch_available": ""], .upToDate),
+            (["checking": false, "checked": true, "failed": true, "latest": NSNull(), "mode": "none", "patch_available": ""], .failed),
+            (["checking": false, "checked": true, "failed": false, "latest": NSNull(), "mode": "hot_patch", "patch_available": "2.2-p1"], .hotPatch("2.2-p1")),
+            (["checking": false, "checked": true, "failed": false, "latest": "3.0", "mode": "force", "patch_available": ""], .forced("3.0")),
         ] {
             try publish(["update": update])
             XCTAssertEqual(Engine(root: dir, ticking: false).update, expected)
         }
+
+        // 强更时状态丸绝不能报「聆听中」；整包校验通过准备重启时仅触发一次退出回调
+        try publish(["update": ["mode": "force", "latest": "3.0", "stage": "ready_to_relaunch"] as [String: Any]])
+        var relaunches = 0
+        let engine = Engine(root: dir, ticking: false)
+        engine.onReadyToRelaunch = { relaunches += 1 }
+        engine.reload()
+        engine.reload()
+        XCTAssertTrue(engine.updateInfo.isForced)
+        XCTAssertEqual(engine.statusText, "需要更新")
+        XCTAssertFalse(engine.working)
+        XCTAssertEqual(relaunches, 1)
     }
 
     func testNoStateAtAllIsCalm() {

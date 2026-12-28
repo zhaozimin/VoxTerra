@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 re/functools/zlib，及可选 pypinyin(纯 Python MIT，缺失时中文拼音纠偏优雅降级为跳过，ASCII 词仍生效)
+[INPUT]: 依赖标准库 re/functools/zlib，可选 pypinyin 与 hot_patch 的运行时规则热更(extra_junk_phrases/extra_watermarks)
 [OUTPUT]: 对外提供 clean_rules / clean_terms / ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript /
           norm_text / is_looped / is_junk / clean_transcript
 [POS]: voicelog 唯一的转写后处理真相源，被实时记录(recorder)与离线转写(diarize/pipeline)共用；asr 借用 norm_text 比较两次识别。
@@ -259,12 +259,28 @@ def is_looped(text: str) -> bool:
     return False
 
 
+def _hot_rules() -> dict[str, Any]:
+    try:
+        import hot_patch
+
+        return hot_patch.load_runtime_rules()
+    except Exception:
+        return {}
+
+
+@functools.lru_cache(maxsize=16)
+def _extra_watermark_re(items: tuple[str, ...]) -> re.Pattern[str] | None:
+    patterns = [_loosely(w) for w in items if len(norm_text(w)) >= 10]
+    return re.compile("|".join(patterns), re.IGNORECASE) if patterns else None
+
+
 def is_junk(text: str, extra_phrases: Iterable[str] | None = None) -> bool:
-    """这句转写是否应丢弃：只剩标点、复读、套话，或命中用户自填的套话(8 字以上按包含判断)。"""
+    """这句转写是否应丢弃：只剩标点、复读、套话，或命中用户自填/热更下发的套话(8 字以上按包含判断)。"""
     n = norm_text(text)
     if not n or n in _STOCK_PHRASES_N or is_looped(text):
         return True
-    for raw in extra_phrases or ():
+    hot_phrases = _hot_rules().get("extra_junk_phrases") or ()
+    for raw in (*(extra_phrases or ()), *hot_phrases):
         p = norm_text(str(raw))
         if p and (n == p or (len(p) >= 8 and p in n)):
             return True
@@ -279,6 +295,11 @@ def clean_transcript(
 ) -> str:
     """识别器的原始输出 → 可以写进笔记的一句；该丢弃的返回空串。实时与离线都从这里过，结果一致。"""
     said = _MADE_UP_RE.sub("", raw or "")
+    extra_wm = tuple(_hot_rules().get("extra_watermarks") or ())
+    if extra_wm:
+        extra_re = _extra_watermark_re(extra_wm)
+        if extra_re is not None:
+            said = extra_re.sub("", said)
     if is_junk(said, drop_phrases):
         return ""
     text = polish_transcript(said, rules, terms).strip()

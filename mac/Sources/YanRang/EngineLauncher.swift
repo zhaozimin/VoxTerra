@@ -11,6 +11,7 @@ import Foundation
 @MainActor
 final class EngineLauncher {
     private static let alreadyRunning: Int32 = 3        // 引擎的退出码：另一台引擎正在记录
+    private static let hotReload: Int32 = 42            // 引擎的退出码：热补丁落盘完成，请立刻拉起新引擎
 
     private let root: URL
     private let command: (exe: String, args: [String])?
@@ -57,6 +58,9 @@ final class EngineLauncher {
         var env = ProcessInfo.processInfo.environment
         env["VOICELOG_HEADLESS"] = "1"
         env["VOICELOG_PARENT_PID"] = String(getpid())           // 应用不在了，引擎随之退出
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            env["VOICELOG_APP_BUNDLE"] = Bundle.main.bundleURL.path
+        }
         if hasRun, last["muted"] as? Bool == true { env["VOICELOG_START_MUTED"] = "1" }     // 暂停中意外重启，仍然暂停
         p.environment = env
         p.terminationHandler = { [weak self] p in
@@ -75,6 +79,10 @@ final class EngineLauncher {
     private func ended(_ code: Int32) {
         process = nil
         guard wanted else { return }
+        if code == Self.hotReload {
+            failures = 0
+            return retry(after: 0.2)
+        }
         NSLog("录音引擎退出了，代码 %d", code)
         failures = Date().timeIntervalSince(startedAt) > 60 ? 1 : failures + 1
         retry(after: code == Self.alreadyRunning ? 30 : min(60, pow(2, Double(failures))))

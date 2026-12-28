@@ -90,6 +90,28 @@ final class PagesTests: TempDirCase {
             XCTAssertNotNil(engine.issue, code)
             try await draw("提示-\(code)", engine, workshop, only: "外壳")
         }
+        try publish(["update": [
+            "mode": "force", "latest": "3.0", "force_title": "架构升级", "force_message": "请更新至 v3.0",
+            "can_self_update": true, "stage": "idle",
+        ] as [String: Any]])
+        let (engine, workshop) = try make()
+        XCTAssertTrue(engine.updateInfo.isForced)
+        try await draw("强更", engine, workshop, only: "外壳")
+        try await draw("强更", engine, workshop, only: "托盘")
+
+        try publish(["update": [
+            "mode": "hot_patch", "latest": NSNull(), "patch_id": "2.2-p0",
+            "patch_available": "2.2-p1", "patch_notes": "修复热词纠偏并优化切句断句",
+            "stage": "idle", "can_self_update": true,
+        ] as [String: Any]])
+        let (hpEngine, hpWorkshop) = try make()
+        try await draw("热更", hpEngine, hpWorkshop, only: "关于")
+
+        try publish(["update": [
+            "mode": "optional", "latest": "2.3", "stage": "downloading", "pct": 48, "can_self_update": true,
+        ] as [String: Any]])
+        let (dlEngine, dlWorkshop) = try make()
+        try await draw("下载中", dlEngine, dlWorkshop, only: "关于")
     }
 
     /// 真的往搜索框里打字：右边换成搜到的内容，清空以后回到正在看的那一天。

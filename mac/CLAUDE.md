@@ -26,7 +26,7 @@ WorkshopEngine ── OfflineWorker ──(命令行)── 离线进程 ── 
 - `main.swift`: 进程入口。
 
 ### `Sources/YanRang/`
-- `App.swift`: 应用外壳。生命周期、主窗口与一体顶栏、菜单栏入口、问题提示条。`AppDelegate` 持有下面几个中枢对象。
+- `App.swift`: 应用外壳。生命周期、主窗口与一体顶栏、菜单栏入口、问题提示条、强更版本拦截层。`AppDelegate` 持有下面几个中枢对象并接管应用内更新重启。
 - `Engine.swift`: 界面眼中的实时引擎。每秒读一次状态，把用户的动作变成命令。「到底在不在听」只在这里判定。
 - `Bridge.swift`: 与实时引擎的两条单向通道，对面是 `voicelog/bridge.py`。
 - `EngineLauncher.swift`: 看管实时引擎子进程。应用起它就起，意外退出再拉起，应用退出它收尾退出。
@@ -37,7 +37,7 @@ WorkshopEngine ── OfflineWorker ──(命令行)── 离线进程 ── 
 - `NoteFolder.swift`: 界面读笔记的唯一入口。按天读、列出有笔记的日子、全文搜索。只读不写。
 - `NativeMicRecorder.swift`: 登记声纹时的朗读采集，交出一份临时 WAV，用完即删。
 - `Startup.swift`: 开机自启、静默启动、窗口与后台两种形态的切换。
-- `SystemActions.swift`: 各页面共用的系统动作。打开网页、打开系统设置、选文件夹。
+- `SystemActions.swift`: 各页面共用的系统动作。打开网页、打开文件夹、打开系统设置、选文件夹。
 - `HomeView.swift`: 首页。在不在听、新手两步引导、统计与配置、今天的记录。
 - `HistoryView.swift`: 历史页。日历选日与全文搜索。
 - `CalendarView.swift`: 月历。选中、今天、有记录的日子各有标记。
@@ -46,7 +46,7 @@ WorkshopEngine ── OfflineWorker ──(命令行)── 离线进程 ── 
 - `MicEnrollOverlay.swift`: 登记声纹时盖住窗口的朗读浮层。稿子、音量、进度。
 - `SettingsView.swift`: 设置页。语言时区、模型下载、保存位置、关键词、参数、配置文件、启动七个标签。
 - `ModelsTab.swift`: 设置页的模型下载标签。
-- `AboutView.swift`: 关于页。版本、检查更新、产品介绍、作者链接。
+- `AboutView.swift`: 关于页。版本与热补丁标识、热更新与应用内整包更新操作、产品介绍、作者链接。
 - `TrayView.swift`: 菜单栏弹窗。状态与录音开关、模型与声纹、打开主窗口、退出。
 - `Theme.swift`: 颜色令牌，随系统明暗切换。
 - `Components.swift`: 共用小组件。卡片底座、可点元素的手型与悬停、状态点、统计块、配置行。

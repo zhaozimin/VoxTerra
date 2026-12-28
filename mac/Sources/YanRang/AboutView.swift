@@ -1,9 +1,9 @@
 import SwiftUI
 
 /*
- * [INPUT]: 依赖 Engine 的更新检查、appVersion、openLink、Asset.logo、BrandIcon/Brand、Color 令牌
- * [OUTPUT]: 对外提供 AboutView（版本与检查更新 + 产品介绍 + 作者链接，真 logo + 真品牌图标）
- * [POS]: 关于页。言壤只在两处联网，其一就是这里的「检查更新」，由用户点了才查
+ * [INPUT]: 依赖 Engine 的版本策略/热更新/应用内整包更新、appVersion、openLink、Asset.logo、BrandIcon/Brand、Color 令牌
+ * [OUTPUT]: 对外提供 AboutView（版本与热补丁标识 + 应用内更新/热更新操作 + 产品介绍 + 作者链接）
+ * [POS]: 关于页。承担版本检查、免重装 Python 热补丁与应用内整包升级的唯一操作入口
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
@@ -47,9 +47,11 @@ private struct LinkRow: View {
 struct AboutView: View {
     @EnvironmentObject var engine: Engine
 
+    private var info: UpdateInfo { engine.updateInfo }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 头部：左 真 logo + 标题，右 版本 + 更新
+            // 头部：左 真 logo + 标题，右 版本/热补丁 + 更新入口
             HStack(alignment: .center, spacing: 16) {
                 Image(nsImage: Asset.logo)
                     .resizable().interpolation(.high)
@@ -62,19 +64,32 @@ struct AboutView: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 8) {
-                    Text(appVersion)
-                        .font(.system(size: 13, weight: .medium))
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.sunken))
-                        .foregroundStyle(Color.textSecondary)
+                    HStack(spacing: 6) {
+                        if !info.patchID.isEmpty {
+                            Text("补丁 \(info.patchID)")
+                                .font(.system(size: 12, weight: .medium))
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(Color.ok.opacity(0.14)))
+                                .foregroundStyle(Color.ok)
+                        }
+                        Text(appVersion)
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Capsule().fill(Color.sunken))
+                            .foregroundStyle(Color.textSecondary)
+                    }
                     updateRow
                 }
+            }
+
+            if showUpdateDetailCard {
+                updateDetailCard.padding(.top, 16)
             }
 
             // 介绍
             VStack(alignment: .leading, spacing: 7) {
                 Text("言壤 在你自己的电脑上实时聆听麦克风，把你说的话记成当天的文字笔记。")
-                Bullet("语音只在这台电脑上处理，从不上传")
+                Bullet("语音与文字只在这台电脑上处理，从不上传；联网仅用于下载模型、核对版本安全清单与签名更新包，不携带任何个人数据")
                 Bullet("实时录音转成文字后立即丢弃，不写盘；导入的录音只为每个人留几段 6 秒以内的试听片段")
                 Bullet("注册声纹后只记你本人，自动忽略外放视频与旁人")
                 Text("笔记按日期自动归档，随时可在「历史」里翻看。")
@@ -108,28 +123,130 @@ struct AboutView: View {
 }
 
 private extension AboutView {
+    var showUpdateDetailCard: Bool {
+        info.isBusy
+            || !info.error.isEmpty
+            || info.mode == "hot_patch"
+            || (info.mode == "optional" && (!info.appNotes.isEmpty || !info.canSelfUpdate))
+    }
+
     @ViewBuilder var updateRow: some View {
-        switch engine.update {
-        case .available(let version):
-            Button { openLink("https://github.com/zhaozimin/VoxTerra/releases/latest") } label: {
-                Label("更新到 v\(version)", systemImage: "arrow.triangle.2.circlepath")
-            }
-            .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.small).clickable()
-        case .checking:
+        if info.isBusy {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
-                Text("正在检查…").font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+                Text(stageShortText).font(.system(size: 13)).foregroundStyle(Color.textSecondary)
             }
-        case .upToDate:
-            Label("已是最新版本", systemImage: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(Color.ok)
-        case .unchecked, .failed:
-            HStack(spacing: 8) {
-                if engine.update == .failed {
-                    Text("没有连上 GitHub").font(.system(size: 13)).foregroundStyle(Color.warn)
+        } else {
+            switch engine.update {
+            case .hotPatch(let patchID):
+                Button { engine.applyHotPatch() } label: {
+                    Label("热更新 \(patchID)", systemImage: "bolt.fill")
                 }
-                Button("检查更新") { engine.checkUpdate() }.controlSize(.small).clickable()
+                .buttonStyle(.borderedProminent).tint(Color.ok).controlSize(.small).clickable()
+            case .available(let version), .forced(let version?):
+                if info.canSelfUpdate {
+                    Button { engine.applyAppUpdate() } label: {
+                        Label("更新到 v\(version)", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.small).clickable()
+                } else {
+                    Button { openLink(info.releaseURL) } label: {
+                        Label("下载 v\(version)", systemImage: "arrow.up.forward.app")
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.small).clickable()
+                }
+            case .forced(nil):
+                Button { openLink(info.releaseURL) } label: {
+                    Label("前往更新", systemImage: "exclamationmark.triangle.fill")
+                }
+                .buttonStyle(.borderedProminent).tint(Color.warn).controlSize(.small).clickable()
+            case .checking:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("正在检查…").font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+                }
+            case .upToDate:
+                HStack(spacing: 8) {
+                    Label("已是最新版本", systemImage: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(Color.ok)
+                    Button("重查") { engine.checkUpdate() }.controlSize(.mini).clickable()
+                }
+            case .unchecked, .failed:
+                HStack(spacing: 8) {
+                    if engine.update == .failed {
+                        Text("暂时连不上更新源").font(.system(size: 13)).foregroundStyle(Color.warn)
+                    }
+                    Button("检查更新") { engine.checkUpdate() }.controlSize(.small).clickable()
+                }
             }
         }
+    }
+
+    var stageShortText: String {
+        switch info.stage {
+        case .downloading: "正在下载 \(info.pct)%"
+        case .verifying: "正在验签…"
+        case .restartingEngine: "正在重载引擎…"
+        case .readyToRelaunch: "准备重启…"
+        default: ""
+        }
+    }
+
+    var updateDetailCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch info.stage {
+            case .downloading:
+                HStack {
+                    Text(info.mode == "hot_patch" ? "正在下载热补丁 \(info.patchAvailable)…" : "正在下载新版安装包…")
+                        .font(.system(size: 13.5, weight: .medium))
+                    Spacer()
+                    Text("\(info.pct)%").font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Color.textSecondary)
+                    Button("取消") { engine.cancelUpdate() }
+                        .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Color.textTertiary).clickable()
+                }
+                ProgressView(value: Double(info.pct), total: 100)
+                    .progressViewStyle(.linear).tint(info.mode == "hot_patch" ? Color.ok : Color.brand)
+            case .verifying:
+                Text("正在核验签名与完整性，未通过不会改动现有安装…")
+                    .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+            case .restartingEngine:
+                Text("热补丁验签通过，正在秒级重载语音引擎（界面无需退出）…")
+                    .font(.system(size: 13)).foregroundStyle(Color.ok)
+            case .readyToRelaunch:
+                Text("新版已通过签名与 Apple 公证校验，正在退出并自动替换重启…")
+                    .font(.system(size: 13)).foregroundStyle(Color.ok)
+            case .idle, .applied, .error:
+                if !info.error.isEmpty {
+                    HStack(spacing: 10) {
+                        Text(info.error).font(.system(size: 13)).foregroundStyle(Color.warn)
+                        Spacer()
+                        Button("前往下载页") { openLink(info.releaseURL) }
+                            .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Color.info).clickable()
+                    }
+                } else if info.mode == "hot_patch" {
+                    Text("有可用的引擎热补丁（\(info.patchAvailable)）：免重装、秒级生效，签名校验不通过或启动异常会自动回滚。")
+                        .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+                    if !info.patchNotes.isEmpty {
+                        Text(info.patchNotes).font(.system(size: 12.5)).foregroundStyle(Color.textTertiary)
+                    }
+                } else if info.mode == "optional" {
+                    if !info.appNotes.isEmpty {
+                        Text(info.appNotes).font(.system(size: 13)).foregroundStyle(Color.textSecondary)
+                    }
+                    HStack(spacing: 12) {
+                        if !info.canSelfUpdate && !info.selfUpdateNote.isEmpty {
+                            Text(info.selfUpdateNote).font(.system(size: 12.5)).foregroundStyle(Color.textTertiary)
+                        }
+                        Spacer()
+                        Button("手动前往 GitHub 下载") { openLink(info.releaseURL) }
+                            .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Color.info).clickable()
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.hairline, lineWidth: 1))
     }
 }
 

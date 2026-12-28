@@ -669,7 +669,8 @@ class TestEngine(RecorderCase):
     def test_update_check_tells_failure_from_up_to_date(self):
         eng = self.start()
         for found, failed, latest in ((None, True, None), ("0.1", False, None), ("99.0", False, "99.0")):
-            with mock.patch.object(engine_module.update_check, "latest_version", return_value=found):
+            with mock.patch.object(engine_module.release_policy, "fetch_manifest", return_value=(None, "offline")), \
+                    mock.patch.object(engine_module.update_check, "latest_version", return_value=found):
                 eng.execute("check_update", {})
                 self.assertTrue(wait_until(lambda: not eng.state["update_checking"]))
             self.assertEqual((eng.state["update_failed"], eng.state["update_latest"]), (failed, latest))
@@ -696,6 +697,7 @@ class TestContract(RecorderCase):
         with mock.patch.object(engine_module.log, "error") as unknown, \
                 mock.patch.object(engine_module.log, "exception") as failed, \
                 mock.patch.object(engine_module.subprocess, "run") as opened, \
+                mock.patch.object(engine_module.release_policy, "fetch_manifest", return_value=(None, "offline")), \
                 mock.patch.object(engine_module.update_check, "latest_version", return_value=None), \
                 mock.patch.object(model_center, "download_model", return_value=False):
             for o in orders:

@@ -3,13 +3,19 @@ import SwiftUI
 
 /*
  * [INPUT]: 依赖 AppKit 的 NSWorkspace、NSOpenPanel；依赖 Engine 与 WorkshopEngine 造预览用的样例环境
- * [OUTPUT]: 对外提供 openLink、openMicrophoneSettings、pickFolder，以及预览用的 View.sampled()
+ * [OUTPUT]: 对外提供 openLink、openFolder、openMicrophoneSettings、pickFolder，以及预览用的 View.sampled()
  * [POS]: 各页面共用的系统动作：打开网页、打开系统设置、选文件夹
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 @MainActor
 func openLink(_ address: String) {
     if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+}
+
+@MainActor
+func openFolder(_ path: String) {
+    guard !path.isEmpty else { return }
+    NSWorkspace.shared.open(URL(fileURLWithPath: path))
 }
 
 @MainActor

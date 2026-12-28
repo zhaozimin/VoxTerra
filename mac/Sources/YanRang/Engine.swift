@@ -3,7 +3,7 @@ import SwiftUI
 
 /*
  * [INPUT]: 依赖 Bridge 的状态与命令通道、NoteFolder 的笔记读取、Theme 的状态配色
- * [OUTPUT]: 对外提供 @MainActor Engine(ObservableObject)、Phase、Issue、UpdateState、ModelItem/ModelState、appVersion
+ * [OUTPUT]: 对外提供 @MainActor Engine(ObservableObject)、Phase、Issue、UpdateState、UpdateStage、UpdateInfo、ModelItem/ModelState、appVersion
  * [POS]: 界面眼中的实时引擎，各页面经 @EnvironmentObject 使用：每秒读一次状态，把用户的动作变成命令。
  *        「现在到底在不在听」只在这里判定一次，状态丸、托盘、首页说法一致
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -15,7 +15,42 @@ let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? 
 /// 引擎此刻在做什么。
 enum Phase { case starting, listening, paused, down }
 
-enum UpdateState: Equatable { case unchecked, checking, upToDate, failed, available(String) }
+enum UpdateState: Equatable {
+    case unchecked, checking, upToDate, failed, available(String), hotPatch(String), forced(String?)
+}
+
+enum UpdateStage: String, Equatable {
+    case idle
+    case downloading
+    case verifying
+    case restartingEngine = "restarting_engine"
+    case readyToRelaunch = "ready_to_relaunch"
+    case applied
+    case error
+}
+
+struct UpdateInfo: Equatable {
+    var mode = "none"
+    var latest: String? = nil
+    var patchID = ""
+    var patchAvailable = ""
+    var patchNotes = ""
+    var appNotes = ""
+    var forceTitle = ""
+    var forceMessage = ""
+    var stage = UpdateStage.idle
+    var pct = 0
+    var error = ""
+    var canSelfUpdate = false
+    var selfUpdateNote = ""
+    var releaseURL = "https://github.com/zhaozimin/VoxTerra/releases/latest"
+
+    var isForced: Bool { mode == "force" }
+    var hasActionableUpdate: Bool { mode == "force" || mode == "optional" || mode == "hot_patch" }
+    var isBusy: Bool {
+        stage == .downloading || stage == .verifying || stage == .restartingEngine || stage == .readyToRelaunch
+    }
+}
 
 // ============================================================================
 //  语音模型
@@ -116,6 +151,10 @@ final class Engine: ObservableObject {
     @Published private(set) var cfgKeywords = ""
     @Published private(set) var cfgParams: [String: Double] = [:]
     @Published private(set) var update = UpdateState.unchecked
+    @Published private(set) var updateInfo = UpdateInfo()
+
+    /// 整包校验通过、准备退出由外部 helper 替换并重启时触发，由 AppDelegate 接 NSApplication.shared.terminate。
+    var onReadyToRelaunch: (() -> Void)?
 
     /// 用户刚改、引擎还没执行到的内容：字段 → 那条命令的编号。执行到之前守住界面上的新值，不被旧状态闪回。
     @Published private var awaiting: [String: String] = [:]
@@ -124,6 +163,7 @@ final class Engine: ObservableObject {
     private var latest: EngineState?
     private var quietBeats = 0              // 连续几拍没见到新状态
     private var everAlive = false
+    private var relaunchTriggered = false
     private var dismissed: Issue?
     private var notesSeen: NotesStamp?
     private var readingNotes = false
@@ -169,6 +209,11 @@ final class Engine: ObservableObject {
         follow("keywords", \.cfgKeywords, s.settings.keywords)
         follow("params", \.cfgParams, s.settings.params)
         follow("update", \.update, UpdateState(s.update))
+        follow("update", \.updateInfo, UpdateInfo(s.update))
+        if alive, s.update.stage == "ready_to_relaunch", !relaunchTriggered, let handler = onReadyToRelaunch {
+            relaunchTriggered = true
+            handler()
+        }
 
         set(\.vault, s.vault)
         // 引擎没在运行时，状态可能是昨天留下的，今天是哪天要自己算
@@ -227,6 +272,7 @@ final class Engine: ObservableObject {
     // ---------------- 状态丸、托盘、首页共用的说法 ----------------
     /// 现在说的话为什么记不下来；记得下来、或是自己暂停的，为空。
     private var obstacle: String? {
+        if updateInfo.isForced { return "需要更新" }
         if phase == .paused { return nil }
         return issue?.short ?? (phase == .listening && !modelReady ? "正在下载模型" : nil)
     }
@@ -355,10 +401,65 @@ final class Engine: ObservableObject {
 
     func openConfig() { bridge.send("open_config") }
     func checkUpdate() { update = .checking; change("update", "check_update") }
+
+    func applyHotPatch() {
+        var next = updateInfo
+        next.stage = .downloading
+        next.pct = 0
+        next.error = ""
+        updateInfo = next
+        change("update", "apply_hot_patch")
+    }
+
+    func applyAppUpdate() {
+        var next = updateInfo
+        next.stage = .downloading
+        next.pct = 0
+        next.error = ""
+        updateInfo = next
+        change("update", "apply_app_update")
+    }
+
+    func cancelUpdate() { change("update", "cancel_update") }
 }
 
 private extension UpdateState {
     init(_ u: EngineState.Update) {
-        self = u.checking ? .checking : u.latest.map(UpdateState.available) ?? (u.failed ? .failed : u.checked ? .upToDate : .unchecked)
+        if u.mode == "force" {
+            self = .forced(u.latest)
+        } else if u.checking {
+            self = .checking
+        } else if u.mode == "hot_patch", !u.patch_available.isEmpty {
+            self = .hotPatch(u.patch_available)
+        } else if let latest = u.latest, !latest.isEmpty {
+            self = .available(latest)
+        } else if u.failed {
+            self = .failed
+        } else if u.checked {
+            self = .upToDate
+        } else {
+            self = .unchecked
+        }
+    }
+}
+
+private extension UpdateInfo {
+    init(_ u: EngineState.Update) {
+        self.init(
+            mode: u.mode,
+            latest: u.latest,
+            patchID: u.patch_id,
+            patchAvailable: u.patch_available,
+            patchNotes: u.patch_notes,
+            appNotes: u.app_notes,
+            forceTitle: u.force_title,
+            forceMessage: u.force_message,
+            stage: UpdateStage(rawValue: u.stage) ?? .idle,
+            pct: u.pct,
+            error: u.error,
+            canSelfUpdate: u.can_self_update,
+            selfUpdateNote: u.self_update_note,
+            releaseURL: u.release_url
+        )
     }
 }

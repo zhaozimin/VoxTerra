@@ -20,6 +20,7 @@ notarize.sh: 公证应用 → 装订 → 重做 DMG → 公证 DMG → 装订 �
 - `entitlements.plist`: 强化运行时的豁免项。Python、torch、mlx 需要即时编译与加载第三方动态库，另含麦克风。
 - `VoiceLog.icns`: 应用图标，由 `make_icon.py` 生成。
 - `make_icon.py`: 把 `voicelog/assets/logo_src.png` 裁成圆角，生成各尺寸图标。
+- `sign_update.py`: 离线 Ed25519 密钥生成、纯 Python 热补丁 zip 打包签名与官网 `manifest.json` 签名工具。
 
 ### `windows/`
 - `VoiceLog-win.spec`: PyInstaller 配置，入口是 `voicelog/voicelog_win.py`。

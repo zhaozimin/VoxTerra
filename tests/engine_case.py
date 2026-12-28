@@ -43,7 +43,11 @@ class TempDirCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
-        env = mock.patch.dict(os.environ, {"VOICELOG_DATA_DIR": str(self.dir), "HOME": str(self.dir)})
+        env = mock.patch.dict(os.environ, {
+            "VOICELOG_DATA_DIR": str(self.dir),
+            "HOME": str(self.dir),
+            "VOICELOG_DISABLE_AUTO_CHECK": "1",
+        })
         env.start()
         self.addCleanup(env.stop)
 

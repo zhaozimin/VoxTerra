@@ -17,7 +17,7 @@ from typing import Any
 from storage import atomic_write_text
 
 # 只在当下有意义的动作：引擎没在运行时点的，过了这么久再执行只会吓人一跳(比如开机就弹出一个编辑器)
-_MOMENTARY = {"model_cancel", "check_update", "open_config"}
+_MOMENTARY = {"model_cancel", "check_update", "apply_hot_patch", "apply_app_update", "cancel_update", "open_config"}
 _MOMENTARY_SEC = 60.0
 
 

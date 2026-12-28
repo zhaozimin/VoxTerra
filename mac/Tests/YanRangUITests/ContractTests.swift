@@ -22,7 +22,8 @@ final class ContractTests: TempDirCase {
         XCTAssertEqual(engine.models.map(\.state), [.downloaded, .notDownloaded, .downloading(0.42), .notDownloaded, .downloaded])
         XCTAssertEqual(engine.modelNote, "「Whisper Base」没有下载完，进度已保留。再点「下载」会接着下。")
         XCTAssertTrue(engine.modelReady && engine.diarizeReady && engine.enrolled && engine.speakerOn && engine.loaded)
-        XCTAssertEqual(engine.update, .available("2.2"))
+        XCTAssertEqual(engine.update, .available("2.3"))
+        XCTAssertEqual(engine.updateInfo.mode, "optional")
         XCTAssertEqual([engine.vault, engine.todayKey], ["/Volumes/日志盘/日志", "2026-12-28"])
         XCTAssertEqual([engine.cfgPrimaryLang, engine.cfgSecondaryLang, engine.cfgTimezone], ["zh", "en", "Asia/Shanghai"])
         XCTAssertEqual(engine.cfgKeywords, "克劳德 = Claude\nObsidian")
@@ -50,6 +51,9 @@ final class ContractTests: TempDirCase {
         engine.deleteModel("turbo")
         engine.openConfig()
         engine.checkUpdate()
+        engine.applyHotPatch()
+        engine.applyAppUpdate()
+        engine.cancelUpdate()
 
         let sent = try commands().map { ["cmd": $0["cmd"]!, "args": $0["args"]!] as NSDictionary }
         let agreed = try XCTUnwrap(contract("commands.json") as? [NSDictionary])

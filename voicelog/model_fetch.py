@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 time/urllib/zipfile/shutil/tempfile;模型 zip 托管在本项目 GitHub Release
+[INPUT]: 依赖标准库 time/urllib/zipfile/shutil/tempfile；可选 hot_patch 的 model_mirrors 镜像覆盖；模型 zip 托管在本项目 GitHub Release
 [OUTPUT]: 对外提供 model_ready / model_status_key / fetch_all / download_file / download_model / part_of / get_model_url /
           MAC_MODEL_URL / WIN_MODEL_URL / model_hint
 [POS]: voicelog 的模型下载器。model_center 用它下识别模型，diarize/models 与 transcribe_sensevoice 借它的断点续传，
@@ -31,7 +31,17 @@ MODEL_IDS = ("sensevoice", "tiny", "base", "small", "turbo")
 
 
 def get_model_url(model_id: str, platform: str = "mac") -> str:
-    """按档位 id 取下载 URL。sensevoice 走 sherpa-onnx 官方 Release；其余 mac→MLX / win→CT2。"""
+    """按档位 id 取下载 URL。优先使用热更下发的 https 镜像，否则 sensevoice 走 sherpa-onnx、其余走本项目 Release。"""
+    try:
+        import hot_patch
+
+        mirrors = hot_patch.load_runtime_rules().get("model_mirrors") or {}
+        key = f"{platform}:{model_id}"
+        override = mirrors.get(key) or mirrors.get(model_id)
+        if isinstance(override, str) and override.startswith("https://"):
+            return override
+    except Exception:
+        pass
     if model_id == "sensevoice":
         from transcribe_sensevoice import SENSEVOICE_URL
         return SENSEVOICE_URL

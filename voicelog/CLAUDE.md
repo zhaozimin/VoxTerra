@@ -50,8 +50,12 @@ SwiftUI 界面在 `../mac/`。它经 `bridge.py` 与实时引擎往来，经命�
 - `replace_ui.py`: 关键词编辑窗。
 - `settings_ui.py`: 参数窗。单张参数卡由 `make_param_card` 制作，主窗口的设置页也用它。
 - `ui_common.py`: 以上窗口的公共底座。模态窗基类、按钮回调桥、标签、前台策略计数。
-- `update_check.py`: 查 GitHub 上最新的正式版并比较版本号。只查不装。
-- `auto_update.py`: 下载新版、核对签名与公证与团队号、替换、重启。任一步不过就保留旧版。
+- `update_check.py`: 查 GitHub 上最新的正式版并比较版本号（含数值相等判定）。只查不装。
+- `auto_update.py`: 权限/App Translocation 预检、断点续传下载、SHA-256 与三关签名公证校验、双进程退出后原子替换与重启。
+- `ed25519.py`: 纯 Python RFC 8032 Ed25519 签名与验签底座，零第三方依赖。
+- `hot_patch.py`: 纯 Python 热更新补丁加载器（`sys.meta_path[0]` 内存验签加载 + 启动看门狗自动回滚）与运行时规则热更。
+- `release_policy.py`: 远程版本策略控制面，拉取并验签双端官网 `manifest.json`，裁决强更/推荐更新/热补丁并缓存离线强更指令。
+- `schema_guard.py`: 本地数据目录架构版本守卫，升级前自动备份迁移，阻断老版本写坏高架构数据。
 
 ### Windows
 - `voicelog_win.py`: Windows 托盘版入口，自带一份采集、门控与写盘代码。已停止维护。

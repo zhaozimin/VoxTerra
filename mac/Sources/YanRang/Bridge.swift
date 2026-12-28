@@ -25,7 +25,14 @@ struct EngineState: Decodable {
         let result: String?, result_id: String?         // 上次下载的结果 ok / fail / cancelled，和它是哪一档
     }
     struct Speaker: Decodable { let enrolled: Bool, gate_on: Bool }
-    struct Update: Decodable { let checking: Bool, checked: Bool, failed: Bool, latest: String? }
+    struct Update: Decodable {
+        let checking: Bool, checked: Bool, failed: Bool, latest: String?
+        let mode: String, patch_id: String, patch_available: String
+        let patch_notes: String, app_notes: String
+        let force_title: String, force_message: String
+        let stage: String, pct: Int, error: String
+        let can_self_update: Bool, self_update_note: String, release_url: String
+    }
     struct Settings: Decodable {
         let primary_language: String, secondary_language: String
         let timezone: String, keywords: String

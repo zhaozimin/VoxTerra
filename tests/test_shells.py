@@ -106,7 +106,8 @@ class TestMenubarShell(RecorderCase):
                                lambda self: ("save", {"vad_threshold": 0.7})):
             app.do_settings(None)
         self.assertEqual(app.engine.settings.params.vad_threshold, 0.7)
-        with mock.patch.object(engine_module.update_check, "latest_version", return_value="0.1"):
+        with mock.patch.object(engine_module.release_policy, "fetch_manifest", return_value=(None, "offline")), \
+                mock.patch.object(engine_module.update_check, "latest_version", return_value="0.1"):
             app.do_update(None)
             self.assertTrue(wait_until(lambda: app.state["update_checked"]))
         self.tick()

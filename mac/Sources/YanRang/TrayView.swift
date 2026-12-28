@@ -71,8 +71,23 @@ struct TrayView: View {
 
             Spacer(minLength: 8)
 
-            // 开 = 绿轨道 = 要它记录；关 = 灰轨道 = 暂停。此刻有没有真的在听，看左边的状态。
-            QuietSwitch(isOn: Binding(get: { !engine.muted }, set: { engine.setMuted(!$0) }))
+            if engine.updateInfo.isForced {
+                Button {
+                    Startup.enterForeground()
+                    openWindow(id: "main")
+                } label: {
+                    Text("需要更新")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(Color.warn.opacity(0.18)))
+                        .foregroundStyle(Color.warn)
+                }
+                .buttonStyle(.plain)
+                .clickable()
+            } else {
+                // 开 = 绿轨道 = 要它记录；关 = 灰轨道 = 暂停。此刻有没有真的在听，看左边的状态。
+                QuietSwitch(isOn: Binding(get: { !engine.muted }, set: { engine.setMuted(!$0) }))
+            }
         }
     }
 

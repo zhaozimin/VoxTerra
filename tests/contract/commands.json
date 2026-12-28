@@ -13,5 +13,8 @@
   {"cmd": "model_use", "args": {"id": "tiny"}},
   {"cmd": "model_delete", "args": {"id": "turbo"}},
   {"cmd": "open_config", "args": {}},
-  {"cmd": "check_update", "args": {}}
+  {"cmd": "check_update", "args": {}},
+  {"cmd": "apply_hot_patch", "args": {}},
+  {"cmd": "apply_app_update", "args": {}},
+  {"cmd": "cancel_update", "args": {}}
 ]

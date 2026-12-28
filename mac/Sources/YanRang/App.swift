@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let env = ProcessInfo.processInfo.environment
         let forceShow = env["YANRANG_FORCE_SHOW"] == "1" || !(env["YANRANG_INITIAL_PAGE"] ?? "").isEmpty
         if Startup.silent && !forceShow { Startup.enterBackground() }   // 静默启动:无 Dock + 关主窗,仅菜单栏后台记录
+        engine.onReadyToRelaunch = { NSApplication.shared.terminate(nil) }
         launcher.start()
         workshop.resume()
     }
@@ -128,6 +129,7 @@ struct RootView: View {
         .frame(minWidth: 1020, minHeight: 680)
         .background(WindowConfigurator())
         .overlay { if let enrollment = workshop.enrollment { MicEnrollOverlay(enrollment: enrollment) } }
+        .overlay { if engine.updateInfo.isForced { ForceUpdateOverlay() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -310,6 +312,7 @@ private struct Segmented: View {
 }
 
 private struct SegItem: View {
+    @EnvironmentObject var engine: Engine
     let p: Page
     @Binding var page: Page
     @State private var hover = false
@@ -320,6 +323,9 @@ private struct SegItem: View {
             HStack(spacing: 5) {
                 Image(systemName: p.icon).font(.system(size: 13, weight: .medium))
                 Text(p.title).font(.system(size: 14, weight: .medium))
+                if p == .about && engine.updateInfo.hasActionableUpdate {
+                    Circle().fill(Color.brand).frame(width: 6, height: 6)
+                }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .fixedSize()
@@ -389,6 +395,140 @@ private struct IssueStrip: View {
     }
 
     private func go(_ tab: SettingsTab) { (settingsTab, page) = (tab, .settings) }
+}
+
+// 强更版本拦截层：架构升级或严重缺陷版本触发，暂停录音并阻断主工作区，保留本地笔记入口与一键应用内更新
+private struct ForceUpdateOverlay: View {
+    @EnvironmentObject var engine: Engine
+
+    private var info: UpdateInfo { engine.updateInfo }
+
+    var body: some View {
+        ZStack {
+            Color.appBg.opacity(0.94).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(nsImage: Asset.logo)
+                    .resizable().interpolation(.high)
+                    .frame(width: 64, height: 64)
+                    .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+
+                VStack(spacing: 6) {
+                    Text(info.forceTitle.isEmpty ? "需要更新言壤" : info.forceTitle)
+                        .font(.system(size: 22, weight: .bold))
+                    HStack(spacing: 8) {
+                        Text("当前 \(appVersion)")
+                        if let target = info.latest, !target.isEmpty {
+                            Image(systemName: "arrow.right").font(.system(size: 11))
+                            Text("v\(target)").foregroundStyle(Color.brand).fontWeight(.semibold)
+                        }
+                    }
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(Color.textSecondary)
+                }
+
+                Text(info.forceMessage.isEmpty ? "当前版本已不再受支持，请更新后继续使用。你的本地笔记文件完好无损。" : info.forceMessage)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(Color.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !info.appNotes.isEmpty {
+                    Text(info.appNotes)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.textTertiary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                actionBlock
+
+                Divider().padding(.vertical, 4)
+
+                HStack(spacing: 18) {
+                    if !engine.vault.isEmpty {
+                        Button("打开笔记文件夹") { openFolder(engine.vault) }
+                            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.info).clickable()
+                    }
+                    Button("前往下载页") { openLink(info.releaseURL) }
+                        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.textSecondary).clickable()
+                    Button("退出言壤") { NSApplication.shared.terminate(nil) }
+                        .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.danger).clickable()
+                }
+            }
+            .padding(32)
+            .frame(maxWidth: 460)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
+            .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        }
+    }
+
+    @ViewBuilder private var actionBlock: some View {
+        switch info.stage {
+        case .downloading:
+            VStack(spacing: 8) {
+                ProgressView(value: Double(info.pct), total: 100)
+                    .progressViewStyle(.linear).tint(Color.brand)
+                HStack {
+                    Text("正在下载新版安装包 \(info.pct)%（支持断点续传）")
+                        .font(.system(size: 12.5)).foregroundStyle(Color.textSecondary)
+                    Spacer()
+                    Button("取消") { engine.cancelUpdate() }
+                        .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Color.textTertiary).clickable()
+                }
+            }
+        case .verifying:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在核验签名与 Apple 公证…").font(.system(size: 13.5)).foregroundStyle(Color.textSecondary)
+            }
+        case .readyToRelaunch:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("校验通过，正在退出并自动替换为新版…").font(.system(size: 13.5)).foregroundStyle(Color.ok)
+            }
+        case .restartingEngine:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在重载引擎…").font(.system(size: 13.5)).foregroundStyle(Color.textSecondary)
+            }
+        case .idle, .applied, .error:
+            VStack(spacing: 10) {
+                if !info.error.isEmpty {
+                    Text(info.error)
+                        .font(.system(size: 12.5)).foregroundStyle(Color.warn)
+                        .multilineTextAlignment(.center)
+                } else if !info.canSelfUpdate && !info.selfUpdateNote.isEmpty {
+                    Text(info.selfUpdateNote)
+                        .font(.system(size: 12.5)).foregroundStyle(Color.textTertiary)
+                        .multilineTextAlignment(.center)
+                }
+                if info.canSelfUpdate, let target = info.latest, !target.isEmpty {
+                    Button { engine.applyAppUpdate() } label: {
+                        Label("立即更新到 v\(target)", systemImage: "arrow.down.circle.fill")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.brand))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).clickable()
+                } else {
+                    Button { openLink(info.releaseURL) } label: {
+                        Label("打开下载页安装新版", systemImage: "arrow.up.forward.app")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.brand))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).clickable()
+                }
+            }
+        }
+    }
 }
 
 #Preview("完整导航") {

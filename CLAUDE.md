@@ -32,7 +32,7 @@ ruff.toml    - Python 代码检查的规则
 
 <runtime>
 成品的数据目录 `~/Library/Application Support/VoiceLog`：
-  config.yaml · models/ · logs/ · state.json · commands/ · voiceprints.sqlite · 离线进度与断点 · 进程锁
+  config.yaml · models/ · logs/ · state.json · commands/ · voiceprints.sqlite · patches/ · update_policy.json · runtime_rules.json · data_schema.json · 离线进度与断点 · 进程锁
 从源码运行：虚拟环境 `~/voicelog-venv`；config.yaml、models/、logs/ 改放 `voicelog/`，其余仍在数据目录
 声纹：实时引擎的本人声纹 `~/voicelog-models/speaker_profile.npy`；离线转写的名录 voiceprints.sqlite
 笔记：config.yaml 的 vault_path 下每天一份 `YYYY-MM-DD.md`，离线档案在其旁的 `.meta/`；外置盘离线时写 `~/voicelog-fallback`

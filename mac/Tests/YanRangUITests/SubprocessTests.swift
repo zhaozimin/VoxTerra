@@ -115,4 +115,11 @@ final class EngineLauncherTests: TempDirCase {
         await eventually("过一阵再看一次") { starts == 2 }
         launcher.stop()
     }
+
+    func testHotReloadExitCodeRestartsImmediately() async throws {
+        let launcher = try launcher("exit 42", pace: 0.1)
+        launcher.start()
+        await eventually("热重载连续秒起") { starts >= 4 }
+        launcher.stop()
+    }
 }
