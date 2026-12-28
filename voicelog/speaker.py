@@ -3,7 +3,7 @@
 """
 [INPUT]: 依赖 speechbrain.inference.speaker.EncoderClassifier(ECAPA-TDNN 声纹模型)、torch、numpy；
          读 config 的 speaker_threshold / speaker_profile / speaker_model
-[OUTPUT]: 对外提供 SpeakerGate 类(enroll / verify / enrolled / available)
+[OUTPUT]: 对外提供 DEFAULT_PROFILE、SpeakerGate 类(enroll / verify / enrolled / available)
 [POS]: voicelog 的「声纹门控」——夹在 Silero VAD 切句与 Whisper 转写之间，裁决「这句是不是机主本人」。
        与主文件的能量门(近场物理)互补：能量门挡远场视频外放，声纹门挡近场同语种他人/视频。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 SR = 16000
+DEFAULT_PROFILE = "~/voicelog-models/speaker_profile.npy"
 
 
 # ============================================================================

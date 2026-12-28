@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖标准库 time/urllib/zipfile/shutil/tempfile;模型 zip 托管在本项目 GitHub Release
-[OUTPUT]: 对外提供 model_ready / model_status_key / download_model / get_model_url / MAC_MODEL_URL / WIN_MODEL_URL / model_hint
+[OUTPUT]: 对外提供 model_ready / model_status_key / fetch_all / download_file / download_model / part_of / get_model_url /
+          MAC_MODEL_URL / WIN_MODEL_URL / model_hint
 [POS]: 跨平台「模型获取」中枢,被 voicelog_menubar.py(mac) 与 voicelog_win.py(win) 共用。
        不走 HuggingFace/镜像(国内不稳)——直接从我们自己的 GitHub Release 拉 zip,我可控、国内可达、可手动下。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -14,8 +15,8 @@
 """
 import time
 import shutil
-import tempfile
 import zipfile
+import zlib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -176,8 +177,10 @@ def _finalize(part: Path, dest: Path, should_cancel=None) -> bool:
         try:
             with zipfile.ZipFile(part) as z:
                 z.extractall(ext)
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError):
             part.unlink(missing_ok=True)         # 续传拼出的 zip 坏了:丢弃,下次重下(不卡死在坏档)
+            return False
+        except OSError:                          # 磁盘满之类:压缩包是好的,腾出空间再点一次即可,不必重下
             return False
         src = _find_model_root(ext)
         if not model_ready(src):
@@ -195,38 +198,27 @@ def _finalize(part: Path, dest: Path, should_cancel=None) -> bool:
         shutil.rmtree(ext, ignore_errors=True)
 
 
-def download_model(url: str, dest_dir, progress_cb=None, should_cancel=None, status=None) -> bool:
-    """下载模型 zip → 解压 → 原子替换 dest_dir。成功返回 True。
-    **自带重试的断点续传**:为「慢且频繁中断」的网络而生——点一次就走开,它自己扛。
-      · 断了从 .part 的精确字节用 Range 续(GitHub CDN 实测支持 206),不从 0 来;
-      · 有进展就清失速计数(慢但在动可无限续),且每次断后都至少歇 _MIN_NAP——杜绝热循环空转;
-      · 连续 _MAX_STALLS 次零进展、或累计下载超应有体积太多(病态服务器)→ 放弃,绝不无限循环;
-      · .part 放 dest 同盘(非系统临时区),不被 macOS 清理、落地不跨盘拷贝;
-      · should_cancel() 返回真即停(留 .part 供下次续);status(可选 dict)回填 'ok'/'cancelled'/'fail'。
-    任何异常都吞掉返回 False(留 .part 下次续/调用方给手动指引),绝不把程序拖崩。"""
-    def report(s):
-        if status is not None:
-            status["state"] = s
-
-    dest = Path(dest_dir)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.parent / (dest.name + ".part.zip")   # 稳定位置:同盘、不被清、落地即改名
+def fetch_all(url: str, part: Path, progress_cb=None, should_cancel=None) -> str:
+    """把 url 完整下到 part，返回 "ok" / "cancelled" / "fail"。为「慢且频繁中断」的网络而生——点一次就走开，它自己扛。
+      · 断了从 part 的精确字节用 Range 续(GitHub CDN 实测支持 206),不从 0 来；
+      · 有进展就清失速计数(慢但在动可无限续),且每次断后都至少歇 _MIN_NAP——杜绝热循环空转；
+      · 连续 _MAX_STALLS 次零进展、或累计下载超应有体积太多(病态服务器)→ 放弃,绝不无限循环。
+    没下完的 part 一律留着，下次接着下。"""
     total = 0
     stalls = 0
     fetched = 0                                       # 累计从网络读到的字节(含重下浪费)→ 病态兜底
-    # —— 重试-续传循环:断一次就从断点自动接着下,直到读到干净结尾/下满,或触顶放弃 ——
     while True:
         if should_cancel and should_cancel():
-            report("cancelled"); return False
+            return "cancelled"
         cur = part.stat().st_size if part.exists() else 0
         if total and cur >= total:
-            break                                    # 字节齐,去解压落地
+            return "ok"                              # 字节齐
         info = {}
         eof = False
         try:
             eof = _fetch_to_part(url, part, progress_cb, should_cancel, info)
         except _Cancelled:
-            report("cancelled"); return False        # 用户取消:留 part,不算失败也不重试
+            return "cancelled"                       # 用户取消:不算失败也不重试
         except Exception:
             pass                                     # 网络抖动(读到一半抛):据「进展」决定续/弃
         if info.get("total"):
@@ -235,34 +227,60 @@ def download_model(url: str, dest_dir, progress_cb=None, should_cancel=None, sta
         after = part.stat().st_size if part.exists() else 0
         if total:
             if after >= total:
-                break                                # 下满 → 落地
+                return "ok"
             if eof and not info.get("partial"):      # 干净 EOF 没到 total 且非合法切片 = 截断/谎报;
-                report("fail"); return False         # 真断网是异常而非干净EOF,故直接判失败,不空转
-            # eof+partial(代理分片):不 break 不 fail,落到下方续传逻辑请求下一段
+                return "fail"                        # 真断网是异常而非干净EOF,故直接判失败,不空转
+            # eof+partial(代理分片):落到下方续传逻辑请求下一段
         elif eof:
-            break                                    # 无 Content-Length:干净 EOF 即视为下完(交 finalize 验真)
+            return "ok"                              # 无 Content-Length:干净 EOF 即视为下完(交调用方验真)
         # 病态防线:累计下载超绝对上限(最大模型 1.5G,4G 已极宽松)→ 服务器反复重下/谎报,放弃,防不终止
         if fetched > _ABS_CAP or (total and fetched > total * _WASTE_FACTOR):
-            report("fail"); return False
+            return "fail"
         # —— 异常中断:有进展也至少歇 _MIN_NAP(杜绝热循环);零进展则累计失速、指数退避 ——
         if after > cur:
             stalls = 0
-            if _nap(_MIN_NAP, should_cancel):
-                report("cancelled"); return False
+            nap = _MIN_NAP
         else:
             stalls += 1
-            if stalls >= _MAX_STALLS:                # 连续零进展 → 网真死/URL 失效:放弃(留 part 下次续)
-                report("fail"); return False
-            if _nap(min(2 * stalls, _BACKOFF_MAX), should_cancel):
-                report("cancelled"); return False    # 退避期间被取消
-    # —— 下满 → 落地(解压期可取消)——
-    if should_cancel and should_cancel():
-        report("cancelled"); return False
-    ok = _finalize(part, dest, should_cancel)
-    if not ok and should_cancel and should_cancel():
-        report("cancelled"); return False            # finalize 期间被取消(未安装)
-    report("ok" if ok else "fail")
-    return ok
+            if stalls >= _MAX_STALLS:                # 连续零进展 → 网真死/URL 失效:放弃
+                return "fail"
+            nap = min(2 * stalls, _BACKOFF_MAX)
+        if _nap(nap, should_cancel):
+            return "cancelled"                       # 退避期间被取消
+
+
+def download_file(url: str, dest, min_bytes: int, progress_cb=None, should_cancel=None) -> bool:
+    """下载单个文件，下完且不小于 min_bytes 才改名到位。没下完的部分留在 <dest>.part，下次接着下。"""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    if fetch_all(url, part, progress_cb, should_cancel) != "ok":
+        return False
+    if part.stat().st_size < min_bytes:              # 拿到的是错误页面之类的东西,留着也续不出正确文件
+        part.unlink()
+        return False
+    part.replace(dest)
+    return True
+
+
+def part_of(dest) -> Path:
+    """某档模型没下完的压缩包：与目标目录同盘(不被系统当临时文件清掉),下完即就地解压。"""
+    dest = Path(dest)
+    return dest.parent / (dest.name + ".part.zip")
+
+
+def download_model(url: str, dest_dir, progress_cb=None, should_cancel=None, status=None) -> bool:
+    """下载模型 zip → 解压 → 原子替换 dest_dir。成功返回 True；任何失败都返回 False、留着进度下次续。
+    should_cancel() 返回真即停；status(可选 dict)回填 'ok'/'cancelled'/'fail'。"""
+    dest = Path(dest_dir)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = part_of(dest)
+    state = fetch_all(url, part, progress_cb, should_cancel)
+    if state == "ok" and not _finalize(part, dest, should_cancel):
+        state = "cancelled" if should_cancel and should_cancel() else "fail"
+    if status is not None:
+        status["state"] = state
+    return state == "ok"
 
 
 def model_hint(url: str, dest_dir) -> str:

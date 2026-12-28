@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖标准库 datetime/zoneinfo/re/json/subprocess/os/pathlib；优先使用内嵌 PyAV(av) 读取 MP4/MP3/M4A 容器元数据，系统 ffprobe 仅作兜底
-[OUTPUT]: 对外提供 TimeResolution、parse_filename_time / probe_media_metadata / resolve_media_time / epoch_to_bj
+[OUTPUT]: 对外提供 TimeResolution、parse_filename_time / probe_media_metadata / resolve_media_time / epoch_to_bj / local_zone_name
 [POS]: voicelog/diarize 的「四级真实北京时间推断器」，解决录音笔时钟漂移、FAT32 mtime 为结束时间、UTC 偏移及跨午夜拆日问题
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
@@ -53,6 +53,14 @@ def _zone(tz_name: str) -> ZoneInfo:
     return ZoneInfo(tz_name or BJ_TZ_NAME)
 
 
+def local_zone_name() -> str:
+    """系统当前时区的 IANA 名(如 Asia/Shanghai)；取不到时用北京时间。"""
+    try:
+        return ZoneInfo(os.path.realpath("/etc/localtime").split("/zoneinfo/", 1)[1]).key
+    except (IndexError, KeyError, ValueError, OSError):
+        return BJ_TZ_NAME
+
+
 def epoch_to_bj(epoch: float, tz_name: str = BJ_TZ_NAME) -> tuple[str, str, str]:
     """将 UTC epoch 转为目标时区(默认北京时间)的 (YYYY-MM-DD, HH:MM:SS, HH:MM)。"""
     d = dt.datetime.fromtimestamp(epoch, tz=_zone(tz_name))
@@ -97,8 +105,8 @@ def _parse_iso_timestamp(raw: str, default_tz: ZoneInfo) -> tuple[float | None, 
     s = (raw or "").strip()
     if not s:
         return None, False
-    # 纯年份如 "2026" 信息不足，不作为精确起始时间
-    if re.fullmatch(r"\d{4}", s):
+    # 只有年份或日期、没有几点几分的，不能当作开始时刻(否则整段录音会被放到当天零点)
+    if not re.match(r"\d{4}-?\d{2}-?\d{2}[T ]\d{2}:?\d{2}", s):
         return None, False
     # 兼容 "2026-12-25 08:30:15" / "2026-12-25T00:30:15.000000Z" / "+0800"
     fixed = s.replace("Z", "+00:00")
@@ -227,13 +235,14 @@ def resolve_media_time(
     p2_epoch, p2_has_tz = _parse_iso_timestamp(str(meta.get("creation_raw") or ""), tz)
     mtime_start = (mtime - dur) if (mtime is not None and dur > 0) else mtime
 
-    # 某些录音笔在 MP4 creation_time 写本地时间却标 Z(UTC)，与 mtime_start 交叉核对 8 小时偏差
+    # 某些录音笔把本地时间写进 creation_time 却标成 UTC，整整差出一个时区。文件修改时间能佐证时，按本地时间理解
     p2_tz_note = ""
     if p2_epoch is not None and p2_has_tz and mtime_start is not None:
         tz_offset = dt.datetime.fromtimestamp(p2_epoch, tz=tz).utcoffset()
         offset_sec = tz_offset.total_seconds() if tz_offset else 0.0
         if offset_sec and abs((p2_epoch - offset_sec) - mtime_start) < _VERIFY_TOLERANCE_SEC and abs(p2_epoch - mtime_start) > 3600:
-            p2_tz_note = "容器 creation_time 疑似本地时间误标 UTC，建议核对"
+            p2_epoch -= offset_sec
+            p2_tz_note = "录音笔把本地时间误标成了 UTC，已按文件修改时间核对并改正"
 
     candidates = {
         "filename_epoch": p1_epoch,

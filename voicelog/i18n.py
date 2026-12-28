@@ -99,10 +99,10 @@ def enroll_script() -> str:
     return ENROLL_SCRIPT.get(_cur, ENROLL_SCRIPT["en"])
 
 
-def prompt() -> str:
-    """whisper 基础提示：主语言的提示 + (有辅语言则)夹杂提示。"""
+def prompt(custom: str = "") -> str:
+    """whisper 基础提示：主语言的提示 + (有辅语言则)夹杂提示。custom 是用户自己写的中文提示，只在主语言为中文时代替内置的那句。"""
     p = resolve(_primary)
-    base = PROMPT.get(p, PROMPT["en"])
+    base = custom if custom and p == "zh" else PROMPT.get(p, PROMPT["en"])
     if _secondary in SUPPORTED and _secondary != p:
         base += PROMPT_MIX.get(p, "").format(sec=LANG_NAMES.get(_secondary, _secondary))
     return base

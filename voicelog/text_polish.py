@@ -3,7 +3,7 @@
 """
 [INPUT]: 依赖标准库 re/functools/zlib，及可选 pypinyin(纯 Python MIT，缺失时中文拼音纠偏优雅降级为跳过，ASCII 词仍生效)
 [OUTPUT]: 对外提供 clean_rules / clean_terms / ascii_elastic_pat / apply_replace_rules / apply_terms / polish_transcript /
-          norm_text / is_looped / is_junk
+          norm_text / is_looped / is_junk / clean_transcript
 [POS]: voicelog 唯一的转写后处理真相源，被实时引擎(voicelog_menubar.py、voicelog_win.py)与离线批处理(diarize/pipeline.py)共用。
        先判废(复读、字幕水印、只剩标点)，再做「精确纠错(错词 = 正词)」与「专有名称关键词(单写词条自动同音/大小写归正)」。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -258,3 +258,16 @@ def is_junk(text: str, extra_phrases: Iterable[str] | None = None) -> bool:
         if p and (n == p or (len(p) >= 8 and p in n)):
             return True
     return False
+
+
+def clean_transcript(
+    raw: str,
+    rules: Mapping[str, str] | None = None,
+    terms: Sequence[str] | None = None,
+    drop_phrases: Iterable[str] | None = None,
+) -> str:
+    """识别器的原始输出 → 可以写进笔记的一句；该丢弃的返回空串。实时与离线都从这里过，结果一致。"""
+    if is_junk(raw, drop_phrases):
+        return ""
+    text = polish_transcript(raw, rules, terms).strip()
+    return text if norm_text(text) else ""              # 纠错表可以把一句话整个替换成空

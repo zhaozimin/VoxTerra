@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 sqlite3/time/uuid/pathlib、numpy、scipy.cluster.hierarchy
+[INPUT]: 依赖标准库 sqlite3/time/uuid/pathlib、numpy、scipy.cluster.hierarchy；依赖上级 storage 的 data_dir
 [OUTPUT]: 对外提供 VoiceprintDB、ContactMatch、UnknownClusterResult、index_to_letters、cluster_unknown_embeddings
 [POS]: voicelog/diarize 的本地声纹名录与未知人全局聚类引擎。
        用 SQLite 按模型空间隔离持久化「我 + 常联系人」多样本声纹质心，支持已知人优先锁定(含 Margin 保护)、
@@ -10,14 +10,21 @@
 """
 from __future__ import annotations
 
-import os
+import contextlib
 import sqlite3
+import sys
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator
 
 import numpy as np
+
+_VOICELOG_DIR = str(Path(__file__).resolve().parent.parent)
+if _VOICELOG_DIR not in sys.path:
+    sys.path.insert(0, _VOICELOG_DIR)
+from storage import data_dir  # noqa: E402
 
 DEFAULT_MODEL_TAG = "campplus-zh-en-16k"
 MAX_SAMPLES_PER_SPEAKER = 30
@@ -46,11 +53,7 @@ class UnknownClusterResult:
 
 
 def default_voiceprint_db_path() -> Path:
-    env_dir = os.environ.get("VOICELOG_DATA_DIR", "").strip()
-    base = Path(os.path.expanduser(env_dir)) if env_dir else (
-        Path.home() / "Library/Application Support/VoiceLog"
-    )
-    return base / "voiceprints.sqlite"
+    return data_dir() / "voiceprints.sqlite"
 
 
 def normalize_embedding(vec: np.ndarray) -> np.ndarray:
@@ -83,12 +86,18 @@ class VoiceprintDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """一次操作一个事务：成功提交，异常回滚，用完关闭。"""
         conn = sqlite3.connect(str(self.db_path), timeout=15.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -211,15 +220,23 @@ class VoiceprintDB:
         self.add_samples(sid, embeddings, model_tag=model_tag, source_date=source_date)
         return sid
 
-    def rename_speaker(self, speaker_id: str, new_name: str) -> None:
+    def rename_speaker(self, speaker_id: str, new_name: str) -> str:
+        """改名，返回改名后的 id。改成名录里另一位熟人的名字，等于说两份是同一个人：声纹并过去，返回那一位的 id。"""
         clean = new_name.strip()
         if not clean:
             raise ValueError("新名称不能为空")
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE speakers SET name = ?, updated_at = ? WHERE id = ?",
-                (clean, time.time(), speaker_id),
-            )
+            names = {str(r["id"]): str(r["name"]) for r in conn.execute("SELECT id, name FROM speakers")}
+            if speaker_id not in names:
+                raise KeyError("名录里已经没有这个人了")
+            namesake = next((sid for sid, name in names.items() if name == clean and sid != speaker_id), None)
+            if namesake is None:
+                conn.execute("UPDATE speakers SET name = ?, updated_at = ? WHERE id = ?", (clean, time.time(), speaker_id))
+                return speaker_id
+        if SELF_SPEAKER_ID in (speaker_id, namesake):   # 本人与别人的声纹混在一起，之后谁都认不准
+            raise ValueError(f"「{clean}」已经是名录里另一个人的名字，请换一个")
+        self.merge_speakers(speaker_id, namesake)
+        return namesake
 
     def merge_speakers(self, from_speaker_id: str, into_speaker_id: str) -> None:
         """把重复建档的联系人样本合并到目标联系人下并删除旧档案。"""

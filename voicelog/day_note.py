@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖标准库 os/re/datetime/pathlib；依赖 storage 的 atomic_write_text / data_dir / file_lock / volume_ready
-[OUTPUT]: 对外提供 LOG_LINE_RE / note_path / note_title / live_line / clean_label / parse_log_time /
+[OUTPUT]: 对外提供 DEFAULT_VAULT / LOG_LINE_RE / note_path / note_title / live_line / clean_label / parse_log_time /
           is_log_line / note_lock / append_line / insert_by_time / merge_back
 [POS]: 当天笔记 YYYY-MM-DD.md 的行格式与写入口。实时引擎追加、离线合并重写都从这里过，
        同一把锁保证两个进程轮流改同一份笔记；外置盘离线时的备用笔记也由它并回。
@@ -16,6 +16,8 @@ import re
 from pathlib import Path
 
 from storage import atomic_write_text, data_dir, file_lock, volume_ready
+
+DEFAULT_VAULT = "~/Desktop/言壤语音日志"        # 用户没有选过保存位置时
 
 # 两代行格式：实时行「- **14:15** 内容」；合并行「- **14:15:08** [我] 内容」
 LOG_LINE_RE = re.compile(

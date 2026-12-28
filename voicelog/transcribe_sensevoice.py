@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖 sherpa_onnx.OfflineRecognizer.from_sense_voice、numpy；复用 diarize/models.py 断点续传与安全解压原语
-[OUTPUT]: 对外提供 SENSEVOICE_URL / sensevoice_ready / ensure_sensevoice_model / transcribe（与 mlx_whisper.transcribe 同构）
-[POS]: voicelog 的达摩院 SenseVoice-Small 本地中文识别封装，被实时引擎(voicelog_menubar.py)与离线引擎(diarize/pipeline.py)共用
+[INPUT]: 依赖 sherpa_onnx.OfflineRecognizer.from_sense_voice、numpy；依赖 storage 的 data_dir；下载与解压借用 model_fetch 与 diarize/models
+[OUTPUT]: 对外提供 SENSEVOICE_URL / SENSEVOICE_DIR_NAME / archive_path / sensevoice_ready / ensure_sensevoice_model /
+          transcribe（与 mlx_whisper.transcribe 同构）
+[POS]: voicelog 的达摩院 SenseVoice-Small 本地识别封装，由 asr.py 按模型目录选用
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
@@ -15,6 +16,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+
+from storage import data_dir
 
 SENSEVOICE_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -30,11 +33,12 @@ _SPACED_ACRONYM_RE = re.compile(r"(?<![A-Za-z])(?:[A-Z]\s+){1,5}[A-Z](?![A-Za-z]
 
 
 def default_sensevoice_dir() -> Path:
-    env_dir = os.environ.get("VOICELOG_DATA_DIR", "").strip()
-    base = Path(os.path.expanduser(env_dir)) if env_dir else (
-        Path.home() / "Library/Application Support/VoiceLog"
-    )
-    return base / "models" / SENSEVOICE_DIR_NAME
+    return data_dir() / "models" / SENSEVOICE_DIR_NAME
+
+
+def archive_path(dest: Path) -> Path:
+    """下载中的压缩包放在目标目录旁边；没下完的那份再加 .part。"""
+    return dest.with_name(f".{dest.name}.tar.bz2")
 
 
 def _find_sensevoice_files(model_dir: Path | str) -> tuple[Path | None, Path | None]:
@@ -66,7 +70,8 @@ def ensure_sensevoice_model(
     should_cancel: Callable[[], bool] | None = None,
 ) -> Path:
     """确保 SenseVoice-Small int8 ONNX 模型已就绪；缺失时断点续传下载并原子解压。"""
-    from diarize.models import _resumable_download_file, _safe_extract_tar_bz2
+    from diarize.models import extract_tar_bz2
+    from model_fetch import download_file
 
     dest = Path(dest_dir) if dest_dir else default_sensevoice_dir()
     if sensevoice_ready(dest):
@@ -75,18 +80,10 @@ def ensure_sensevoice_model(
         return dest
 
     dest.mkdir(parents=True, exist_ok=True)
-    archive = dest.parent / f".{dest.name}.tar.bz2"
-    ok = _resumable_download_file(
-        SENSEVOICE_URL,
-        archive,
-        min_bytes=_MIN_ONNX_BYTES,
-        progress_cb=progress_cb,
-        should_cancel=should_cancel,
-    )
-    if not ok:
-        raise RuntimeError("SenseVoice-Small 模型下载中断或失败，已保留进度，可点击重试续传")
-    _safe_extract_tar_bz2(archive, dest)
-    archive.unlink(missing_ok=True)
+    archive = archive_path(dest)
+    if not download_file(SENSEVOICE_URL, archive, _MIN_ONNX_BYTES, progress_cb, should_cancel):
+        raise RuntimeError("SenseVoice 模型没有下载完，进度已保留，再点一次会接着下")
+    extract_tar_bz2(archive, dest)
 
     if not sensevoice_ready(dest):
         raise RuntimeError("SenseVoice-Small 解压后模型校验未通过")
@@ -115,6 +112,7 @@ def _get_recognizer(model_dir: str, language: str) -> Any:
             use_itn=True,
             provider="cpu",
         )
+        _CACHE.clear()                              # 每份约 230 MB：换了模型或语言，旧的不再占内存
         _CACHE[key] = rec
         return rec
 
