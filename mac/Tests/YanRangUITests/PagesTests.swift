@@ -139,8 +139,8 @@ final class PagesTests: TempDirCase {
             pixels(host, title) != today[0] && colors(host, content) > 1 && pixels(host, content) != today[1]
         }
         XCTAssertGreaterThan(colors(host, CGRect(x: 460, y: 208, width: 200, height: 26)), 1, "第二天的那一句没有画出来")
-        editor.selectAll(nil)
-        editor.insertText("", replacementRange: editor.selectedRange())
+        editor.setSelectedRange(NSRange(location: 0, length: editor.string.utf16.count))
+        editor.deleteBackward(nil)
         await eventually("回到今天") { [pixels(host, title), pixels(host, content)] == today }
     }
 
