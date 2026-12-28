@@ -42,6 +42,14 @@ class TempDirCase(unittest.TestCase):
 
 
 class TestStorage(TempDirCase):
+    def test_settings_live_in_the_data_folder_unless_run_from_source(self):
+        source = Path(storage.__file__).resolve().parent
+        self.assertEqual(storage.app_dir(), self.root / "data")                     # 指定了数据目录
+        with mock.patch.dict(os.environ, {"VOICELOG_DATA_DIR": ""}):
+            self.assertEqual(storage.app_dir(), source)                             # 源码运行
+            with mock.patch.object(sys, "frozen", True, create=True):               # 安装版
+                self.assertEqual(storage.app_dir(), Path.home() / "Library/Application Support/VoiceLog")
+
     def test_atomic_write_keeps_mode_and_leaves_no_temp_file(self):
         f = self.root / "a.md"
         f.write_text("旧", encoding="utf-8")

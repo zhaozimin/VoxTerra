@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖 sherpa_onnx.OfflineRecognizer.from_sense_voice、numpy；依赖 storage 的 data_dir；下载与解压借用 model_fetch 与 diarize/models
+[INPUT]: 依赖 sherpa_onnx.OfflineRecognizer.from_sense_voice、numpy；下载与解压借用 model_fetch 与 diarize/models
 [OUTPUT]: 对外提供 SENSEVOICE_URL / SENSEVOICE_DIR_NAME / archive_path / sensevoice_ready / ensure_sensevoice_model /
           transcribe（与 mlx_whisper.transcribe 同构）
 [POS]: voicelog 的达摩院 SenseVoice-Small 本地识别封装，由 asr.py 按模型目录选用
@@ -17,8 +17,6 @@ from typing import Any, Callable
 
 import numpy as np
 
-from storage import data_dir
-
 # 同名的 2025-09-09 版用粤语数据微调过，不带标点，普通话也错得更多
 SENSEVOICE_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -31,10 +29,6 @@ _LOCK = threading.Lock()
 _CACHE: dict[tuple[str, str], Any] = {}
 _TAG_RE = re.compile(r"<\|[^|]+\|>")
 _SPACED_ACRONYM_RE = re.compile(r"(?<![A-Za-z])(?:[A-Z]\s+){1,5}[A-Z](?![A-Za-z])")
-
-
-def default_sensevoice_dir() -> Path:
-    return data_dir() / "models" / SENSEVOICE_DIR_NAME
 
 
 def archive_path(dest: Path) -> Path:
@@ -66,7 +60,7 @@ def sensevoice_ready(model_dir: Path | str) -> bool:
 
 
 def ensure_sensevoice_model(
-    dest_dir: Path | str | None = None,
+    dest_dir: Path | str,
     progress_cb: Callable[[float], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
 ) -> Path:
@@ -74,7 +68,7 @@ def ensure_sensevoice_model(
     from diarize.models import extract_tar_bz2
     from model_fetch import download_file
 
-    dest = Path(dest_dir) if dest_dir else default_sensevoice_dir()
+    dest = Path(dest_dir)
     if sensevoice_ready(dest):
         if progress_cb:
             progress_cb(1.0)
@@ -120,19 +114,18 @@ def _get_recognizer(model_dir: str, language: str) -> Any:
 
 def transcribe(
     audio: np.ndarray,
-    path_or_hf_repo: str | Path = "",
+    path_or_hf_repo: str | Path,
     language: str | None = "zh",
     **_: Any,
 ) -> dict[str, str]:
     """与 mlx_whisper.transcribe 对齐的转写接口：输入 16kHz float32 单声道，返回 {'text': ...}。"""
-    model_dir = str(path_or_hf_repo or default_sensevoice_dir())
     wav = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
     if wav.size < 1600:
         return {"text": ""}
     # 中文+中英混说时用 "auto" 或 "zh" 均可，但 "auto" 对中英混说保留英文单词更自然；
     # 若用户明确指定主语言为 zh/en/ja 则透传给 SenseVoice。
     lang = (language or "auto").strip().lower()
-    rec = _get_recognizer(model_dir, lang)
+    rec = _get_recognizer(str(path_or_hf_repo), lang)
     stream = rec.create_stream()
     stream.accept_waveform(16000, wav)
     rec.decode_stream(stream)

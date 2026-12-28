@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖 settings / recorder / model_center / bridge / day_note 各司其职的部件；依赖 update_check 查新版、
-         storage 的 data_dir、microphone 的授权查询、diarize.models 的分声模型就绪判定
+         storage 的 app_dir / data_dir、microphone 的授权查询、diarize.models 的分声模型就绪判定
 [OUTPUT]: 对外提供 VERSION、Engine、setup_log
 [POS]: 一台实时引擎：把设置、录音、模型、笔记接在一起，执行界面发来的命令，并定时写出界面要显示的状态。
        两种外壳(voicelog_menubar.py 的菜单栏与无界面)各持有一台，自己不含业务。
@@ -33,17 +33,14 @@ from diarize.models import diarize_models_ready
 from model_center import ModelCenter
 from recorder import Recorder
 from settings import Params, Settings, parse_keywords
-from storage import data_dir
+from storage import app_dir, data_dir
 
 VERSION = "2.1"
 
 log = logging.getLogger("voicelog")
 
-# 安装版的应用包在签名后只读，配置、日志、模型都写在用户数据目录；源码运行时放在代码旁边，
-# 除非用 VOICELOG_DATA_DIR 指定了别处。与 SwiftUI 界面通信的文件总在 data_dir()，两种形态位置相同。
-RESOURCES = Path(getattr(sys, "_MEIPASS", "") or Path(__file__).resolve().parent)
-_INSTALLED = getattr(sys, "frozen", False) or bool(os.environ.get("VOICELOG_DATA_DIR", "").strip())
-DATA = data_dir() if _INSTALLED else RESOURCES
+RESOURCES = Path(getattr(sys, "_MEIPASS", "") or Path(__file__).resolve().parent)      # 随应用包附带的只读文件
+DATA = app_dir()
 
 
 def setup_log(folder: Path) -> Path:

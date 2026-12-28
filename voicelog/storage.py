@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 os/tempfile/time/contextlib/pathlib，及 fcntl(macOS/Linux；Windows 无此模块时锁退化为放行)
-[OUTPUT]: 对外提供 data_dir / atomic_write_text / file_lock / volume_ready
+[INPUT]: 依赖标准库 os/sys/tempfile/time/contextlib/pathlib，及 fcntl(macOS/Linux；Windows 无此模块时锁退化为放行)
+[OUTPUT]: 对外提供 data_dir / app_dir / atomic_write_text / file_lock / volume_ready
 [POS]: voicelog 的落盘底座，实时引擎、离线 Worker 与各模型模块共用。它不认识任何业务格式，
        只回答三件事：数据放哪、怎样写才不会半截、两个进程怎样轮流写。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -28,6 +29,14 @@ def data_dir() -> Path:
     if env:
         return Path(os.path.expanduser(env))
     return Path.home() / "Library" / "Application Support" / "VoiceLog"
+
+
+def app_dir() -> Path:
+    """配置、日志、识别模型所在的文件夹，实时引擎与离线进程用同一个。安装版的应用包签名后只读，所以放数据目录；
+    源码运行时就在代码旁边，除非用 VOICELOG_DATA_DIR 指定了别处。两个进程之间通信的文件不在此列，总在 data_dir()。"""
+    if getattr(sys, "frozen", False) or os.environ.get("VOICELOG_DATA_DIR", "").strip():
+        return data_dir()
+    return Path(__file__).resolve().parent
 
 
 def volume_ready(path: Path | str) -> bool:

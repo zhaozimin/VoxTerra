@@ -393,6 +393,14 @@ class TestWorker(WorkerCase):
             self.assertEqual((code, result["ok"], result["live_error"]), (0, True, error))
             self.assertEqual(gaps(result, sample("worker.json")["enroll"]), [])
 
+    def test_settings_come_from_the_folder_the_engine_uses(self):
+        path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
+        (self.data / "config.yaml").write_text(f'asr_model: "auto"\nvault_path: "{self.root / "别处"}"\n', encoding="utf-8")
+        with mock.patch.object(batch_worker.asr, "model_missing", return_value=False) as missing:
+            code, _, _ = self.worker("run", "--quiet", str(path))
+        self.assertEqual(code, 0)
+        missing.assert_called_once_with(str(self.data / "models" / "whisper-mlx-turbo"))
+
     def test_nothing_starts_without_the_disk_or_the_model(self):
         path = self.record("REC_20261225_100000.wav", track(8, (1, 4)))
         with mock.patch.object(batch_worker, "volume_ready", return_value=False):

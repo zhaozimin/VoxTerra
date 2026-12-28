@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖标准库 argparse/json/subprocess/threading 等、numpy；依赖 diarize 子包(管线、写回、声纹名录、模型)、
-         asr(识别模型与提示词)、config_store(配置)、day_note(默认笔记目录)、storage(数据目录、锁、原子写)、i18n(识别语言)
+         asr(识别模型与提示词)、config_store(配置)、day_note(默认笔记目录)、storage(文件位置、锁、原子写)、i18n(识别语言)
 [OUTPUT]: 命令行入口 main：run / enroll-self / speakers / rename / rename-contact / delete-speaker / hide / recalibrate /
           ensure-models；运行进度写入数据目录的 batch_state.json
 [POS]: 言壤的离线进程，与实时引擎各跑各的，只共用数据目录与笔记锁。结果以 JSON 写到标准输出；
@@ -51,7 +51,7 @@ from diarize.writer import (  # noqa: E402
     rename_speaker_in_session,
     sentences_on_disk,
 )
-from storage import atomic_write_text, data_dir, file_lock, volume_ready  # noqa: E402
+from storage import app_dir, atomic_write_text, data_dir, file_lock, volume_ready  # noqa: E402
 from text_polish import clean_rules, clean_terms  # noqa: E402
 
 ERROR_MARK = "[错误] "
@@ -80,10 +80,7 @@ class _Settings:
 
 def _settings(args: argparse.Namespace) -> _Settings:
     """读配置并套用命令行参数。识别语言、时区与实时引擎用同一套规则，两边写出来的笔记才对得上。"""
-    path = Path(args.config).expanduser() if args.config else data_dir() / "config.yaml"
-    if not args.config and not path.is_file():
-        path = Path(_VOICELOG_DIR) / "config.yaml"      # 源码运行时配置放在代码旁边
-    cfg, problem = config_store.load(path)
+    cfg, problem = config_store.load(Path(args.config).expanduser() if args.config else app_dir() / "config.yaml")
     if problem:
         print(f"[提醒] {problem}", file=sys.stderr)
     i18n.set_language(str(cfg.get("ui_language") or ""))
@@ -235,7 +232,7 @@ def _run(
 ) -> dict[str, Any]:
     if not volume_ready(s.vault):
         raise WorkerError(f"日志所在的磁盘没有连接：{s.vault}")
-    model = args.whisper_model or asr.resolve_model(s.cfg, data_dir() / "models", asr.bundled_models())
+    model = args.whisper_model or asr.resolve_model(s.cfg, app_dir() / "models", asr.bundled_models())
     if asr.model_missing(model):
         raise WorkerError("语音识别模型还没有下载，请先在设置里下载")
     progress({"stage": "models", "pct": 0.02, "detail": "检查分声组件"})
