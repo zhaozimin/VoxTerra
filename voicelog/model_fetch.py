@@ -149,12 +149,13 @@ def _fetch_to_part(url: str, part: Path, progress_cb, should_cancel, info: dict)
         try:
             with open(part, mode) as f:
                 while True:
-                    if should_cancel and should_cancel():
-                        raise _Cancelled()
                     chunk = r.read(_CHUNK)
+                    if should_cancel and should_cancel():    # 读可能卡很久;此时已有新的下载在写同一个文件,这块不能再落笔
+                        raise _Cancelled()
                     if not chunk:
                         break
                     f.write(chunk)
+                    f.flush()                    # 不在缓冲里留尾巴:取消后关文件才补写,会插进新下载的内容中间
                     nread += len(chunk)
                     done += len(chunk)
                     if progress_cb and total:

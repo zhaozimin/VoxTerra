@@ -39,8 +39,9 @@ def volume_ready(path: Path | str) -> bool:
     return True
 
 
-def atomic_write_text(dest: Path | str, content: str) -> None:
-    """写同目录临时文件 → fsync → 原子改名。读者只会看到旧的整份或新的整份；沿用原文件权限。"""
+def atomic_write_text(dest: Path | str, content: str, *, durable: bool = True) -> None:
+    """写同目录临时文件 → fsync → 原子改名。读者只会看到旧的整份或新的整份；沿用原文件权限。
+    每两秒重写一次、丢了也无妨的状态文件用 durable=False，免去逐次强制刷盘。"""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -54,7 +55,8 @@ def atomic_write_text(dest: Path | str, content: str) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
             f.flush()
-            os.fsync(f.fileno())
+            if durable:
+                os.fsync(f.fileno())
         os.chmod(tmp, mode)
         os.replace(tmp, dest)
     except BaseException:

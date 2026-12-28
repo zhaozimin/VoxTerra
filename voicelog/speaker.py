@@ -13,12 +13,14 @@
 """
 import os
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 
 SR = 16000
 DEFAULT_PROFILE = "~/voicelog-models/speaker_profile.npy"
+_RELOAD_SEC = 600.0             # 模型加载失败后隔这么久再试：缺文件时每次都会联网重取，逐句重试会把日志拖停
 
 
 # ============================================================================
@@ -34,6 +36,8 @@ class SpeakerGate:
         self.model_source = model_source
         self.model_dir = os.path.expanduser(model_dir)
         self._clf = None                 # 懒加载的 ECAPA 分类器
+        self._retry_at = 0.0             # 上次加载失败后，几时才值得再试
+        self._load_err = ""
         self._lock = threading.Lock()    # 模型加载/推理串行化，避免多线程重复加载
         self.ref = self._load_profile()  # 注册声纹质心(192,) 或 None
         self.last_err = ""
@@ -42,11 +46,18 @@ class SpeakerGate:
     # ---------------- 模型(懒加载，首次注册/校验时才付加载代价) ----------------
     def _model(self):
         if self._clf is None:
-            from speechbrain.inference.speaker import EncoderClassifier  # 重导入，延后到真正需要
-            self._clf = EncoderClassifier.from_hparams(
-                source=self.model_source, savedir=self.model_dir,
-                run_opts={"device": "cpu"},  # 单条短音频，CPU 足够且避开 MPS 算子坑
-            )
+            if time.monotonic() < self._retry_at:
+                raise RuntimeError(self._load_err)
+            try:
+                from speechbrain.inference.speaker import EncoderClassifier  # 重导入，延后到真正需要
+                self._clf = EncoderClassifier.from_hparams(
+                    source=self.model_source, savedir=self.model_dir,
+                    run_opts={"device": "cpu"},  # 单条短音频，CPU 足够且避开 MPS 算子坑
+                )
+            except Exception as e:
+                self._load_err = f"声纹模型加载失败 {type(e).__name__}: {e}"
+                self._retry_at = time.monotonic() + _RELOAD_SEC
+                raise
         return self._clf
 
     def available(self) -> bool:
@@ -74,6 +85,7 @@ class SpeakerGate:
     # ---------------- 注册：多窗平均成质心，比单句更稳 ----------------
     def enroll(self, wav: np.ndarray, win_sec: float = 3.0) -> bool:
         """用一段较长录音(建议 20-30s)注册机主声纹：切成多个窗各取嵌入再平均、归一化、落盘。"""
+        self._retry_at = 0.0             # 用户主动注册：不管上次为什么失败，现在就再试
         try:
             win = int(win_sec * SR)
             chunks = [wav[i:i + win] for i in range(0, max(1, len(wav) - win + 1), win)]
@@ -105,6 +117,7 @@ class SpeakerGate:
             return True, 1.0
         try:
             score = float(self._embed(wav) @ self.ref)
+            self.last_err = ""
             return score >= self.threshold, score
         except Exception as e:
             self.last_err = f"{type(e).__name__}: {e}"

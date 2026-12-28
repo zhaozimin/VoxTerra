@@ -4,18 +4,18 @@
 [INPUT]: 依赖 AppKit(PyObjC) 的 NSWindow/NSVisualEffectView/NSScrollView/NSTextView/NSSearchField/NSBox 等；
          依赖 ui_common 的 KeyWindow/BtnTarget/make_rich_label/字体颜色/floor_regular；
          依赖 settings_ui 的 make_param_card/read_card_values/PARAMS/CARD_H/CARD_GAP/_Tgt；
-         运行时通过 sys.modules[type(app).__module__] 取主程序的活引擎(VAULT/now/set_config_values/apply_settings...)
+         经 app.engine 取用 engine.Engine(设置、今天的笔记、命令)
 [OUTPUT]: 对外提供 MainWindow(app)——「正儿八经版」(V1) 的 Dock 主窗口：侧边栏 + 四页(首页/历史/设置/关于)；
           导入即给 rumps 的 NSApplication delegate 补「点 Dock 图标重开窗」钩子(objc.Category)
 [POS]: voicelog 的「全窗口产品外壳」。与菜单栏(lite 外壳)共用同一个 VoiceLogApp、同一 Recorder、同一 2s 心跳——
        本文件只画界面、转调 app 的现成回调与引擎函数，绝不复制业务逻辑。设置页的参数卡复用 settings_ui 卡片工厂。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
-形态切换在主程序：VOICELOG_FLAVOR=full / config.app_flavor=full → 创建本窗口 + floor_regular(常驻 Dock)；
+形态切换在 menubar_shell：VOICELOG_FLAVOR=full / config.app_flavor=full → 创建本窗口 + floor_regular(常驻 Dock)；
 否则维持菜单栏 lite 形态，本文件不被导入，零影响。所有 AppKit 操作均在主线程(rumps 回调/Timer)。
 """
 import re
-import sys
+from dataclasses import asdict
 
 import objc
 from Foundation import NSObject, NSMakeRect, NSMakeSize, NSInsetRect
@@ -34,6 +34,8 @@ from ui_common import (
     title_font, body_font, C_PRIMARY, C_SECONDARY, C_TERTIARY,
 )
 from settings_ui import make_param_card, read_card_values, PARAMS, CARD_H, CARD_GAP, _Tgt
+from day_note import note_path
+from engine import VERSION
 import i18n
 
 # ---------------- 尺寸常量（固定窗口：所见即所设，免去自适应布局的脆弱） ----------------
@@ -179,7 +181,7 @@ class _Flipped(NSView):
 class MainWindow:
     def __init__(self, app):
         self.app = app
-        self.core = sys.modules[type(app).__module__]   # 主程序模块(活引擎)：VAULT/now/set_config_values...
+        self.engine = app.engine
         self._retain = []          # 持有 ObjC target/delegate，防 GC
         self._nav = {}             # key -> _NavItem
         self._pages = {}           # key -> NSView
@@ -323,7 +325,7 @@ class MainWindow:
 
     @objc.python_method
     def _refresh_home(self):
-        app, core = self.app, self.core
+        app = self.app
         rec, st = app.rec, app.state
         muted = rec.muted
         live = bool(st.get("live"))
@@ -339,13 +341,12 @@ class MainWindow:
             pass
         self._home_stats.setStringValue_(
             i18n.t("home_stats", n=st.get("count", 0), d=st.get("dropped", 0)))
-        self._home_save.setStringValue_(i18n.t("home_saveto", p=str(core.VAULT)))
+        self._home_save.setStringValue_(i18n.t("home_saveto", p=str(self.engine.settings.vault)))
         self._refresh_feed()
 
     @objc.python_method
     def _refresh_feed(self):
-        core = self.core
-        note = core.VAULT / f"{core.now():%Y-%m-%d}.md"
+        note = self.engine.today_note
         try:
             m = note.stat().st_mtime if note.exists() else 0
         except Exception:
@@ -402,7 +403,7 @@ class MainWindow:
     @objc.python_method
     def _dates(self):
         try:
-            return sorted((p.stem for p in self.core.VAULT.glob("*.md") if _DATE_RE.match(p.stem)),
+            return sorted((p.stem for p in self.engine.settings.vault.glob("*.md") if _DATE_RE.match(p.stem)),
                           reverse=True)
         except Exception:
             return []
@@ -433,7 +434,7 @@ class MainWindow:
     @objc.python_method
     def _show_day(self, date):
         self._hist_cur = date
-        note = self.core.VAULT / f"{date}.md"
+        note = note_path(self.engine.settings.vault, date)
         try:
             txt = note.read_text(encoding="utf-8") if note.exists() else ""
         except Exception:
@@ -452,7 +453,7 @@ class MainWindow:
             return
         out, days, lines = [], 0, 0
         for d in self._dates():
-            note = self.core.VAULT / f"{d}.md"
+            note = note_path(self.engine.settings.vault, d)
             try:
                 matched = [ln for ln in note.read_text(encoding="utf-8").splitlines()
                            if ln.startswith("- ") and q in ln]
@@ -474,7 +475,6 @@ class MainWindow:
     @objc.python_method
     def _build_settings(self):
         cw, ch = CONTENT_W, WIN_H
-        core = self.app and self.core
         v = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, cw, ch))
         FOOT = 56
         # 底部固定保存条
@@ -493,11 +493,7 @@ class MainWindow:
         doc_w = cw - 16
         doc = _Flipped.alloc().initWithFrame_(NSMakeRect(0, 0, doc_w, 10))
         CW = doc_w - 56
-        cur = {"vad_threshold": core.VAD_THRESHOLD, "min_speech_ms": core.MIN_SPEECH_MS,
-               "min_silence_ms": core.MIN_SILENCE_MS, "min_rms_dbfs": core.MIN_RMS_DBFS,
-               "speaker_threshold": core.SPEAKER_THRESHOLD,
-               "speaker_min_verify_sec": core.SPEAKER_MIN_VERIFY_SEC,
-               "max_utterance_sec": core.MAX_UTT_SEC}
+        cur = asdict(self.engine.settings.params)
 
         y = 18
         doc.addSubview_(_text(NSMakeRect(28, y, CW, 20), i18n.t("set_params_title"), title_font(14), C_PRIMARY()))
@@ -515,7 +511,7 @@ class MainWindow:
         y += 30
         doc.addSubview_(_text(NSMakeRect(28, y + 3, 90, 20), i18n.t("set_path_label"), title_font(12.5), C_PRIMARY()))
         self._set_path_val = _text(NSMakeRect(120, y + 3, CW - 120 - 100, 20),
-                                   str(core.VAULT), body_font(12), C_SECONDARY())
+                                   str(self.engine.settings.vault), body_font(12), C_SECONDARY())
         doc.addSubview_(self._set_path_val)
         doc.addSubview_(_btn(NSMakeRect(28 + CW - 90, y, 90, 26),
                              i18n.t("set_change_btn"), self._change_path, self._retain))
@@ -535,25 +531,13 @@ class MainWindow:
 
     @objc.python_method
     def _save_settings(self):
-        vals = read_card_values(self._set_rows)
-        try:
-            self.core.set_config_values(vals)
-            self.core.apply_settings(self.app, vals)
-            self._set_saved.setStringValue_("✓ " + i18n.t("settings_saved_b"))
-        except Exception:
-            self._set_saved.setStringValue_(i18n.t("upd_fail_t"))
+        self.engine.execute("set_params", read_card_values(self._set_rows))
+        self._set_saved.setStringValue_(self.engine.settings.problem or "✓ " + i18n.t("settings_saved_b"))
 
     @objc.python_method
     def _change_path(self):
-        core = self.core
-        p = core.choose_folder()
-        if not p or not core.set_vault(p):
-            return
-        self._set_path_val.setStringValue_(str(core.VAULT))
-        try:
-            self.app.vault_item.title = self.app._vault_title()
-        except Exception:
-            pass
+        self.app.pick_vault(None)
+        self._set_path_val.setStringValue_(str(self.engine.settings.vault))
         if self._cur == "home":
             self._refresh_home()
 
@@ -563,7 +547,6 @@ class MainWindow:
     @objc.python_method
     def _build_about(self):
         cw, ch = CONTENT_W, WIN_H
-        core = self.core
         v = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, cw, ch))
         PAD = 40
         v.addSubview_(make_rich_label(
@@ -571,7 +554,7 @@ class MainWindow:
             [(i18n.t("app_name") + "\n", title_font(30), C_PRIMARY()),
              (i18n.t("about_tagline"), body_font(13), C_SECONDARY())]))
         v.addSubview_(_text(NSMakeRect(PAD, ch - 124, cw - 2 * PAD, 18),
-                            i18n.t("cur_version", app=i18n.t("app_name"), v=core.VERSION),
+                            i18n.t("cur_version", app=i18n.t("app_name"), v=VERSION),
                             body_font(12), C_TERTIARY()))
         v.addSubview_(_separator(PAD, ch - 144, cw - 2 * PAD))
         v.addSubview_(make_rich_label(
