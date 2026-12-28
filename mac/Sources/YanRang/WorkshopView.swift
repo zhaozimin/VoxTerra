@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 
 /*
  * [INPUT]: 依赖 WorkshopEngine(@EnvironmentObject)、Engine(@EnvironmentObject)的当前模型、card()/clickable()、Color 令牌
- * [OUTPUT]: 对外提供 WorkshopView（离线工坊：拖入/选文件、U 盘绑定自动导入、实时进度、3 秒切片试听命名与单文件融合状态）、NoticeBar（结果与错误条）
- * [POS]: mac/YanRang 的离线批处理主页面；睡前插盘自动跑、早起听 3 秒给 A/B/C 命名并记住声纹
+ * [OUTPUT]: 对外提供 WorkshopView（离线工坊：拖入/选文件、U 盘绑定自动导入、实时进度、试听片段命名与单文件融合状态）、NoticeBar（结果与错误条）
+ * [POS]: mac/YanRang 的离线批处理主页面；睡前插盘自动跑、早起听几秒给 A/B/C 命名并记住声纹
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
@@ -24,7 +24,6 @@ private func stageLabel(_ stage: String) -> String {
     case "models":     return "校验模型"
     case "diarize":    return "去空白与声纹切分"
     case "cluster":    return "熟人匹配与聚类"
-    case "clips":      return "提取 3 秒切片"
     case "transcribe": return "本地语音转写"
     case "merge":      return "锚点校时与融合"
     case "done":       return "已完成"
@@ -329,7 +328,7 @@ struct WorkshopView: View {
                     .foregroundStyle(Color.brand)
                 Text("还没有导入过录音")
                     .font(.system(size: 18, weight: .semibold))
-                Text("点右上角「选择录音文件」或直接把音频拖进来，就会自动转成带时间与说话人标签的文字笔记；之后可在这里试听 3 秒片段给说话人备注姓名。")
+                Text("点右上角「选择录音文件」或直接把音频拖进来，就会自动转成带时间与说话人标签的文字笔记；之后可在这里试听几秒片段给说话人备注姓名。")
                     .font(.system(size: 14.5))
                     .foregroundStyle(Color.textSecondary)
                     .multilineTextAlignment(.center)
@@ -394,7 +393,7 @@ private struct SpeakerWorkbenchRow: View {
             }
             .frame(minWidth: 170, alignment: .leading)
 
-            // 中：3 秒代表切片试听按钮
+            // 中：代表片段的试听按钮
             HStack(spacing: 6) {
                 if speaker.clips.isEmpty {
                     Text("无试听切片").font(.system(size: 13)).foregroundStyle(Color.textTertiary)

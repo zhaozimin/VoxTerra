@@ -141,7 +141,7 @@ struct ContactsVoiceView: View {
                         VStack(spacing: 10) {
                             Text("还没有已备注的熟人声纹")
                                 .font(.system(size: 16, weight: .medium))
-                            Text("两种方式建档：① 在「离线工坊」听 3 秒片段把「说话人 A」备注为真实姓名后自动沉淀到这里；② 或在右上角直接输入姓名用麦克风现场录 15 秒。")
+                            Text("两种方式建档：① 在「离线工坊」听几秒片段把「说话人 A」备注为真实姓名后自动沉淀到这里；② 或在右上角直接输入姓名用麦克风现场录 15 秒。")
                                 .font(.system(size: 14))
                                 .foregroundStyle(Color.textTertiary)
                                 .multilineTextAlignment(.center)
