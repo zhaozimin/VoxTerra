@@ -175,6 +175,25 @@ class TestPipeline(PipelineCase):
         self.assertAlmostEqual(sum(b - a for a, b in spans), 46.5, delta=0.3)
         self.assertTrue(all(a[1] <= b[0] + 0.02 for a, b in zip(spans, spans[1:])))
 
+    def test_overlapping_voices_do_not_repeat_the_same_words(self):
+        path = self.record("REC_20261225_100000.wav", track(12, (1, 9)))
+        other = normalize_embedding(np.random.default_rng(4).normal(size=512))
+        voices = iter([MY_VOICE, other, MY_VOICE])
+        said = iter(["预算控制在二十万以内", "二十万", "嗯", "我不同意"])
+
+        class Overlap(OneVoice):
+            def segment_window(self, wav):
+                spans = [(0.0, 6.0, 0), (2.0, 3.0, 1), (4.0, 4.6, 0), (5.0, 7.5, 1)]
+                return [{"start": a, "end": b, "local_speaker": who} for a, b, who in spans]
+
+            def extract_embedding(self, wav):
+                return next(voices)
+
+        with mock.patch(__name__ + ".OneVoice", Overlap):
+            out = self.run_files(path, say=lambda wav, cfg: next(said))
+        self.assertEqual([t.text for t in out.turns], ["预算控制在二十万以内", "我不同意"])
+        self.assertEqual(out.files[0].turn_count, 2)
+
     def test_no_sentence_is_longer_than_the_recogniser_accepts(self):
         out = self.run_files(self.record("REC_20261225_100000.wav", track(150, (5, 145))))
         self.assertLessEqual(max(t.rel_end - t.rel_start for t in out.turns), 28.0)

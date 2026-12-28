@@ -25,7 +25,7 @@ _VOICELOG_DIR = str(Path(__file__).resolve().parent.parent)
 if _VOICELOG_DIR not in sys.path:
     sys.path.insert(0, _VOICELOG_DIR)
 import asr  # noqa: E402
-from text_polish import clean_transcript  # noqa: E402
+from text_polish import clean_transcript, norm_text  # noqa: E402
 
 from .align_merge import SELF_LABEL, OfflineTurn
 from .audio_io import (
@@ -382,6 +382,7 @@ class BatchPipeline:
         cfg = self.cfg
         for t in job.turns:
             t.text = clean_transcript(texts.get(t.span, ""), cfg.replace_rules, cfg.terms, cfg.drop_phrases)
+        _silence_echoes(job.turns)
 
     def _clip_candidates(self, turns: list[_Turn], centroids: dict[str, np.ndarray]) -> dict[str, float]:
         """每人挑几句最清楚、最像本人、长短合适的作试听备选：{句子 id: 得分}。"""
@@ -482,6 +483,21 @@ def _known(hit: ContactMatch) -> tuple[str, str, float]:
     if hit.role == "self" or hit.speaker_id == SELF_SPEAKER_ID:
         return SELF_SPEAKER_ID, SELF_LABEL, hit.score
     return str(hit.speaker_id), str(hit.name), hit.score
+
+
+def _silence_echoes(turns: list[_Turn]) -> None:
+    """两人声音重叠处，同一段音频会分到两句里、各转写一遍。大半落在另一句之内的短句，
+    如果是同一个人，或者说的话那一句里已经有了，就是重复，不再单独成句。"""
+    by_start = sorted((t for t in turns if t.text), key=lambda t: t.start)
+    for i, a in enumerate(by_start):
+        for b in by_start[i + 1:]:
+            if b.start >= a.end:
+                break
+            short, long = sorted((a, b), key=lambda t: t.sec)
+            if min(a.end, b.end) - b.start < 0.6 * short.sec or not long.text:
+                continue
+            if short.speaker_id == long.speaker_id or norm_text(short.text) in norm_text(long.text):
+                short.text = ""
 
 
 def _settle_short_turns(turns: list[_Turn]) -> None:
