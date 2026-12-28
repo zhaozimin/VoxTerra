@@ -2,8 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /*
- * [INPUT]: 依赖 WorkshopEngine(@EnvironmentObject)、Engine(@EnvironmentObject)、card()/clickable()、Color 令牌
- * [OUTPUT]: 对外提供 WorkshopView（离线工坊：拖入/选文件、U 盘绑定自动导入、实时进度、3 秒切片试听命名与单文件融合状态）
+ * [INPUT]: 依赖 WorkshopEngine(@EnvironmentObject)、Engine(@EnvironmentObject)的当前模型、card()/clickable()、Color 令牌
+ * [OUTPUT]: 对外提供 WorkshopView（离线工坊：拖入/选文件、U 盘绑定自动导入、实时进度、3 秒切片试听命名与单文件融合状态）、NoticeBar（结果与错误条）
  * [POS]: mac/YanRang 的离线批处理主页面；睡前插盘自动跑、早起听 3 秒给 A/B/C 命名并记住声纹
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -46,21 +46,18 @@ struct WorkshopView: View {
             VStack(spacing: 14) {
                 headerAndDropZone
                 advancedOptionsCard
-                if workshop.isRunning || !workshop.lastError.isEmpty || !workshop.noticeBanner.isEmpty {
-                    statusBannerCard
-                }
+                if workshop.isRunning { progressCard }
+                NoticeBar()
+                if workshop.leftovers > 0 { leftoverCard }
                 sessionSection
             }
             .padding(.horizontal, 20).padding(.bottom, 20).padding(.top, 4)
         }
         .background(Color.appBg)
         .onAppear {
-            workshop.attachVault(engine.vault)
             workshop.refreshMountedVolumes()
-            workshop.checkModelsReady()
             workshop.reloadSessions()
         }
-        .onChange(of: engine.vault) { _, v in workshop.attachVault(v) }
     }
 
     // ── 1. 顶部拖拽与一键导入区（小白极简：无专业黑话与复杂选项） ──
@@ -74,7 +71,7 @@ struct WorkshopView: View {
                         settingsTab = .models
                         page = .settings
                     } label: {
-                        Text("当前模型：\(workshop.activeAsrDisplayName)")
+                        Text(engine.modelReady ? "当前模型：\(engine.modelLabel)" : "还没有语音模型，去下载")
                             .font(.system(size: 12.5, weight: .medium))
                             .padding(.horizontal, 9).padding(.vertical, 3)
                             .background(Capsule().fill(Color.info.opacity(0.14)))
@@ -98,7 +95,6 @@ struct WorkshopView: View {
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
                 .tint(Color.brand)
-                .disabled(workshop.isRunning)
                 .clickable()
 
                 Text("也可直接把录音拖到这里")
@@ -112,17 +108,12 @@ struct WorkshopView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(isDropTargeted ? Color.brand : .clear, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
         )
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            var urls: [URL] = []
-            let group = DispatchGroup()
-            for p in providers {
-                group.enter()
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    if let url { urls.append(url) }
-                    group.leave()
-                }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { items in
+            Task { @MainActor in
+                var urls: [URL] = []
+                for item in items { if let url = await item.fileURL() { urls.append(url) } }     // 一个一个取，顺序与拖入时一致
+                workshop.handleDroppedURLs(urls)
             }
-            group.notify(queue: .main) { workshop.handleDroppedURLs(urls) }
             return true
         }
     }
@@ -166,7 +157,7 @@ struct WorkshopView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("录音笔 / U 盘插盘自动导入")
                                 .font(.system(size: 14.5, weight: .semibold))
-                            Text("绑定卷名后，插盘自动拷到本地开始转写，转完自动清理缓冲副本。")
+                            Text("绑定卷名后，插盘自动拷到本机开始转写，盘里的原件不动，转完只清掉本机副本。")
                                 .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
                         }
                         Spacer(minLength: 8)
@@ -208,7 +199,7 @@ struct WorkshopView: View {
 
                         Button("立即扫描") { workshop.scanBoundVolumeNow() }
                             .controlSize(.regular)
-                            .disabled(workshop.boundVolumeName.isEmpty || workshop.isRunning)
+                            .disabled(workshop.boundVolumeName.isEmpty || workshop.importing)
                             .clickable()
                     }
                     Divider()
@@ -225,44 +216,45 @@ struct WorkshopView: View {
         .card()
     }
 
-    // ── 3. 运行进度 / 通知 / 错误条 ──
-    private var statusBannerCard: some View {
+    // ── 3. 运行进度 ──
+    private var progressCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if workshop.isRunning {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(stageLabel(workshop.stage))
-                        .font(.system(size: 14.5, weight: .semibold))
-                    Text(workshop.detail)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color.textSecondary)
-                    Spacer()
-                    Text("\(Int(workshop.progress * 100))%")
-                        .font(.system(size: 13.5, design: .monospaced))
-                        .foregroundStyle(Color.brand)
-                    Button("中止") { workshop.cancelBatchRun() }
-                        .controlSize(.regular)
-                        .clickable()
-                }
-                ProgressView(value: workshop.progress)
-                    .tint(Color.brand)
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(stageLabel(workshop.stage))
+                    .font(.system(size: 14.5, weight: .semibold))
+                Text(workshop.detail + (workshop.queued > 0 ? "　后面还排着 \(workshop.queued) 批" : ""))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.textSecondary)
+                Spacer()
+                Text("\(Int(workshop.progress * 100))%")
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .foregroundStyle(Color.brand)
+                Button("中止") { workshop.cancelBatchRun() }
+                    .controlSize(.regular)
+                    .clickable()
             }
-            if !workshop.lastError.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
-                    Text(workshop.lastError).font(.system(size: 14)).foregroundStyle(Color.danger)
-                    Spacer()
-                    Button("关闭") { workshop.lastError = "" }.buttonStyle(.plain).font(.system(size: 13))
-                }
+            ProgressView(value: workshop.progress)
+                .tint(Color.brand)
+        }
+        .padding(14)
+        .card()
+    }
+
+    // 收件夹里没转写完的录音：等模型、被中止、或没能完整转成文字
+    private var leftoverCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tray.full").foregroundStyle(Color.info)
+            Text([
+                workshop.waiting > 0 ? "从外接盘拷来的录音还有 \(workshop.waiting) 个没转写" : "",
+                workshop.kept > 0 ? "有 \(workshop.kept) 个录音没能完整转成文字，原件替你留着" : "",
+            ].filter { !$0.isEmpty }.joined(separator: "；")).font(.system(size: 14))
+            Spacer()
+            if workshop.waiting > 0 {
+                Button("继续转写") { workshop.continueInbox() }
+                    .disabled(!engine.modelReady || workshop.isRunning).clickable()
             }
-            if !workshop.noticeBanner.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ok)
-                    Text(workshop.noticeBanner).font(.system(size: 14)).foregroundStyle(Color.appFg)
-                    Spacer()
-                    Button("关闭") { workshop.noticeBanner = "" }.buttonStyle(.plain).font(.system(size: 13))
-                }
-            }
+            Button("打开所在文件夹") { workshop.revealLeftovers() }.clickable()
         }
         .padding(14)
         .card()
@@ -310,7 +302,7 @@ struct WorkshopView: View {
                             Text(s.anchorLocked ? "实时锚点已锁死北京时间" : "元数据推算北京时间")
                                 .font(.system(size: 14, weight: .semibold))
                         }
-                        Text(s.anchorReason.isEmpty ? (s.sourceDeleted ? "转写完成并已清理缓冲文件" : "就绪") : s.anchorReason)
+                        Text(s.anchorReason)
                             .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
                             .lineLimit(2)
                     }
@@ -440,9 +432,7 @@ private struct SpeakerWorkbenchRow: View {
                         .controlSize(.regular)
                         .disabled(draftName.trimmingCharacters(in: .whitespaces).isEmpty)
                         .clickable()
-                    Button("这是我") {
-                        workshop.renameSpeaker(dateKey: dateKey, fromID: speaker.id, toName: "我", asSelf: true)
-                    }
+                    Button("这是我") { workshop.claimSpeaker(dateKey: dateKey, fromID: speaker.id) }
                     .controlSize(.regular)
                     .clickable()
                     Button(speaker.hidden ? "恢复" : "标路人隐藏") {
@@ -470,6 +460,7 @@ private struct SpeakerWorkbenchRow: View {
                 .stroke(speaker.id.hasPrefix("cluster:") && !speaker.hidden ? Color.warn.opacity(0.45) : Color.hairline, lineWidth: 1)
         )
         .opacity(speaker.hidden ? 0.55 : 1.0)
+        .disabled(workshop.editing)
     }
 
     private func submitRename() {
@@ -478,4 +469,52 @@ private struct SpeakerWorkbenchRow: View {
         workshop.renameSpeaker(dateKey: dateKey, fromID: speaker.id, toName: name)
         draftName = ""
     }
+}
+
+private extension NSItemProvider {
+    func fileURL() async -> URL? {
+        await withCheckedContinuation { done in
+            _ = loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url) }
+        }
+    }
+}
+
+/// 刚做完的事、和出了什么错。离线工坊与声纹名录共用，各自能关掉。
+struct NoticeBar: View {
+    @EnvironmentObject var workshop: WorkshopEngine
+
+    var body: some View {
+        if !workshop.lastError.isEmpty || !workshop.noticeBanner.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                if !workshop.lastError.isEmpty {
+                    row("exclamationmark.triangle.fill", .danger, workshop.lastError) {
+                        (workshop.lastError, workshop.micPermissionDenied) = ("", false)
+                    }
+                }
+                if !workshop.noticeBanner.isEmpty {
+                    row("info.circle.fill", .info, workshop.noticeBanner) { workshop.noticeBanner = "" }
+                }
+            }
+            .padding(14)
+            .card()
+        }
+    }
+
+    private func row(_ icon: String, _ color: Color, _ text: String, close: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(text).font(.system(size: 14)).foregroundStyle(color == .danger ? Color.danger : Color.appFg)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            Spacer(minLength: 8)
+            if color == .danger && workshop.micPermissionDenied {
+                Button("打开系统麦克风权限") { openMicrophoneSettings() }
+                    .controlSize(.regular).buttonStyle(.borderedProminent).tint(Color.brand).clickable()
+            }
+            Button("关闭", action: close).buttonStyle(.plain).font(.system(size: 13)).clickable()
+        }
+    }
+}
+
+#Preview {
+    WorkshopView(page: .constant(.workshop), settingsTab: .constant(.lang)).sampled().frame(width: 1000, height: 700)
 }

@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 /*
- * [INPUT]: 依赖 Engine(@EnvironmentObject)、Environment(openWindow)、Startup(回前台形态)、NSWorkspace、Asset.logoDark(黑底 App 图标)、BrandIcon/Brand 矢量、Color 令牌(ok/warn/danger)
- * [OUTPUT]: 对外提供 TrayView(Quiet Dark 菜单栏弹窗:摘要卡(黑底 logo+言壤+版本号+录音中/已暂停+绿色录音开关) + 状态卡(本地模型/声纹 绿点) + 打开主窗口卡 + 链接卡(中性) + 退出红卡)
+ * [INPUT]: 依赖 Engine(@EnvironmentObject)、Environment(openWindow)、Startup(回前台形态)、openLink、Asset.logoDark(黑底 App 图标)、BrandIcon/Brand 矢量、Color 令牌(ok/warn/danger)
+ * [OUTPUT]: 对外提供 TrayView(Quiet Dark 菜单栏弹窗:摘要卡(黑底 logo+言壤+版本号+状态+绿色录音开关，有问题时写明原因) + 状态卡(本地模型/声纹 绿点) + 打开主窗口卡 + 链接卡(中性) + 退出红卡)
  * [POS]: App.swift 的 MenuBarExtra(.window) 内容视图;与主窗口共享 engine,状态实时同步;沿用系统弹窗作玻璃面板,内部 Quiet Dark 圆角卡分区
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  *
@@ -20,7 +20,7 @@ struct TrayView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            summaryCard          // App 图标 + 言壤 + 录音中/已暂停 + 绿色录音开关
+            summaryCard          // App 图标 + 言壤 + 状态 + 绿色录音开关
             statusCard           // 本地模型 / 声纹：绿点(在线) / 橙点(缺失)
             OpenMainCard {       // 打开主窗口(经 Startup 回前台形态)
                 Startup.enterForeground()
@@ -36,6 +36,19 @@ struct TrayView: View {
     // MARK: - 摘要卡：身份 + 录音开关
 
     private var summaryCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            identityRow
+            if let issue = engine.issue {
+                Text(issue.text).font(.system(size: 12)).foregroundStyle(Color.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .quietCard()
+    }
+
+    private var identityRow: some View {
         HStack(spacing: 12) {
             Image(nsImage: Asset.logoDark)
                 .resizable()
@@ -47,31 +60,28 @@ struct TrayView: View {
             VStack(alignment: .leading, spacing: 2) {
                 // 品牌名 + 版本号同行(版本号小一号、次级色,紧随其后)
                 (Text("言壤").font(.system(size: 14, weight: .semibold))
-                    + Text("  v\(engine.version)")
+                    + Text("  \(appVersion)")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary))
                     .lineLimit(1)
-                Text(engine.muted ? "已暂停" : "录音中")
+                Text(engine.statusText)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
             Spacer(minLength: 8)
 
-            // 录音中 = 开关打开 = 绿轨道；暂停 = 关 = 灰轨道。点击即 toggleMuted。
-            QuietSwitch(isOn: Binding(get: { !engine.muted }, set: { _ in engine.toggleMuted() }))
+            // 开 = 绿轨道 = 要它记录；关 = 灰轨道 = 暂停。此刻有没有真的在听，看左边的状态。
+            QuietSwitch(isOn: Binding(get: { !engine.muted }, set: { engine.setMuted(!$0) }))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .quietCard()
     }
 
-    // MARK: - 状态卡：本地模型 / 声纹 是否就绪(只读)
+    // MARK: - 状态卡：本地模型 / 声纹 是否就绪(只读)；引擎的状态还没读到时是灰点
 
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             statusRow(ok: engine.modelReady, title: "本地模型",
-                      detail: engine.modelReady ? engine.modelName : "未下载")
+                      detail: engine.modelReady ? engine.modelLabel : "未下载")
             statusRow(ok: engine.enrolled, title: "声纹",
                       detail: engine.enrolled
                         ? (engine.speakerOn ? "已注册 · 门开" : "已注册 · 门关")
@@ -85,11 +95,11 @@ struct TrayView: View {
     private func statusRow(ok: Bool, title: String, detail: String) -> some View {
         HStack(spacing: 10) {
             Circle()
-                .fill(ok ? Color.ok : Color.warn)
+                .fill(!engine.loaded ? Color.textTertiary : ok ? Color.ok : Color.warn)
                 .frame(width: 7, height: 7)
             Text(title).font(.system(size: 13, weight: .medium))
             Spacer(minLength: 8)
-            Text(detail)
+            Text(engine.loaded ? detail : "读取中…")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -151,9 +161,7 @@ private struct QuietSwitch: View {
         .contentShape(Capsule())
         .onTapGesture { isOn.toggle() }
         .clickable()
-        .accessibilityElement()
-        .accessibilityAddTraits(.isButton)
-        .accessibilityValue(Text(isOn ? "On" : "Off"))
+        .accessibilityRepresentation { Toggle("录音", isOn: $isOn) }
     }
 }
 
@@ -230,7 +238,7 @@ private struct LinkRow<Icon: View>: View {
     @State private var hover = false
 
     var body: some View {
-        Button { openExternal(url) } label: {
+        Button { openLink(url) } label: {
             HStack(spacing: 10) {
                 icon().frame(width: 18, height: 18)
                 (Text(name).foregroundStyle(.primary)
@@ -276,19 +284,6 @@ private extension View {
     }
 }
 
-private func openExternal(_ s: String) {
-    if let u = URL(string: s) { NSWorkspace.shared.open(u) }
-}
-
 #Preview {
-    @Previewable @StateObject var engine = Engine()
-    TrayView()
-        .environmentObject(engine)
-        .frame(width: 332, height: 420)
-}
-
-#Preview {
-    TrayView()
-        .environmentObject(Engine())
-        .frame(width: 332, height: 420)
+    TrayView().sampled().frame(width: 332, height: 420)
 }

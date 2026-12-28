@@ -2,18 +2,17 @@ import SwiftUI
 import AppKit
 
 /*
- * [INPUT]: 依赖 Engine、WorkshopEngine、各页面 View、Color 令牌、Asset.trayIcon
- * [OUTPUT]: 对外 public YanRangApp(由 Sources/YanRangApp/main.swift 启动)、全宽顶栏 TopNavBar(ZStack 绝对居中六页导航 Segmented + 左 BrandTitle + 右 StatusPill + WindowDragArea)、WindowConfigurator(红绿灯垂直对齐顶栏中线/防离屏)、声纹注册浮层 EnrollConfirmSheet/EnrollOverlay/MicEnrollOverlay、EngineLauncher(拉起 sidecar 引擎)、AppDelegate(关窗隐藏托盘/退出停引擎/静默启动)
- * [POS]: YanRangUI 库的外壳层，承载主窗口全宽一体顶栏与托盘入口；入口下沉到库以放行 SwiftUI 预览
+ * [INPUT]: 依赖 Engine、WorkshopEngine、EngineLauncher、Startup、各页面 View、Color 令牌、Asset.trayIcon
+ * [OUTPUT]: 对外提供 public YanRangApp(由 Sources/YanRangApp/main.swift 启动)、AppDelegate、Page、RootView、StatusPill
+ * [POS]: YanRangUI 库的外壳：应用的生命周期，主窗口与它的一体顶栏，菜单栏入口。
+ *        引擎、离线工坊、看管子进程的对象都由 AppDelegate 持有，窗口开不开它们都在工作
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
 // @main 不在此处：代码沉到库 target(YanRangUI) 以放行预览，启动改由可执行 target 的 main.swift 调 YanRangApp.main()。
 public struct YanRangApp: App {
     public init() {}
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var engine = Engine()
-    @StateObject private var workshop = WorkshopEngine()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     public var body: some Scene {
         // 主窗口：标题设空(根治切页时系统重画出第二个「言壤」的竞态——无文字可渲染)；
@@ -21,15 +20,15 @@ public struct YanRangApp: App {
         // app 菜单名由 Info.plist 的 CFBundleName=言壤 提供，不受影响。
         Window("", id: "main") {
             RootView()
-                .environmentObject(engine)
-                .environmentObject(workshop)
+                .environmentObject(delegate.engine)
+                .environmentObject(delegate.workshop)
         }
         .windowStyle(.hiddenTitleBar)   // 隐藏系统标题栏 + TopNavBar 铺至窗口最顶(ignoresSafeArea)，彻底掌控绝对居中与热区
         .defaultSize(width: 1100, height: 750)
 
         // 菜单栏托盘：真 logo(模板图标) + 自定义弹窗(文字可彩色)
         MenuBarExtra {
-            TrayView().environmentObject(engine)
+            TrayView().environmentObject(delegate.engine)
         } label: {
             Image(nsImage: Asset.trayIcon)
         }
@@ -38,77 +37,28 @@ public struct YanRangApp: App {
 }
 
 // ============================================================================
-//  EngineLauncher —— 把 Python headless 引擎作为 sidecar 拉起/停掉
-//  开发：读 env VOICELOG_PYTHON + VOICELOG_ENGINE；打包：用 bundle 内嵌 sidecar(Phase 3C)。
-//  拉起前先看 state.json 心跳——已有引擎在跑(菜单栏/launchd/残留)则不重复拉起(防双开抢麦/双写)。
+//  AppDelegate —— 关窗=隐藏到托盘(不退出)；启动时拉起引擎、接着做没做完的转写；退出时两边都停
 // ============================================================================
-final class EngineLauncher {
-    private var process: Process?
-
-    private var bridge: URL {
-        if let env = ProcessInfo.processInfo.environment["VOICELOG_DATA_DIR"], !env.isEmpty {
-            return URL(fileURLWithPath: (env as NSString).expandingTildeInPath)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/VoiceLog")
-    }
-
-    private var engineAlreadyRunning: Bool {
-        let url = bridge.appendingPathComponent("state.json")
-        guard let d = try? Data(contentsOf: url),
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let hb = o["heartbeat"] as? Double else { return false }
-        return Date().timeIntervalSince1970 - hb < 6
-    }
-
-    func start() {
-        guard process?.isRunning != true else { return }
-        guard !engineAlreadyRunning else { return }       // 已有引擎在跑 → 不重复拉起
-        let env = ProcessInfo.processInfo.environment
-        let exe: String
-        var args: [String] = []
-        // 打包：同一 .app 内嵌的 PyInstaller 引擎(Contents/MacOS/VoiceLog)；headless 由下方 env 触发。
-        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/VoiceLog").path
-        if FileManager.default.isExecutableFile(atPath: bundled) {
-            exe = bundled
-        } else if let py = env["VOICELOG_PYTHON"], let script = env["VOICELOG_ENGINE"] {
-            exe = py; args = [script]                      // 开发：venv python + 源码引擎
-        } else {
-            NSLog("EngineLauncher: 无内嵌 sidecar 且未设 VOICELOG_PYTHON/VOICELOG_ENGINE，跳过拉起")
-            return
-        }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = args
-        var e = env
-        e["VOICELOG_HEADLESS"] = "1"
-        p.environment = e
-        do { try p.run(); process = p }
-        catch { NSLog("EngineLauncher 启动失败: \(error)") }
-    }
-
-    func stop() {
-        if process?.isRunning == true { process?.terminate() }
-        process = nil
-    }
-}
-
-// ============================================================================
-//  AppDelegate —— 关窗=隐藏到托盘(不退出) + 启动拉起引擎 + 退出停引擎
-// ============================================================================
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let launcher = EngineLauncher()
+    let engine = Engine()
+    private(set) lazy var workshop = WorkshopEngine(engine: engine)
+    private let launcher = EngineLauncher()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let env = ProcessInfo.processInfo.environment
         let forceShow = env["YANRANG_FORCE_SHOW"] == "1" || !(env["YANRANG_INITIAL_PAGE"] ?? "").isEmpty
         if Startup.silent && !forceShow { Startup.enterBackground() }   // 静默启动:无 Dock + 关主窗,仅菜单栏后台记录
-        launcher.start()                                                // App 起 → 引擎起(若尚无引擎在跑)
+        launcher.start()
+        workshop.resume()
     }
+
     // 关最后一个窗口不退出 → App 留在菜单栏(隐藏到托盘)，从 TrayView「打开主窗口」重开
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ note: Notification) {
-        launcher.stop()                                   // App 退 → 引擎随之停
+        workshop.stop()
+        launcher.stop()
     }
 }
 
@@ -167,6 +117,9 @@ struct RootView: View {
         // 全宽顶栏直接贴顶(y=0..48pt)：红绿灯下移对齐同一水平中线，六页胶囊用 ZStack 锁定在整个窗口正中央。
         VStack(spacing: 0) {
             TopNavBar(page: $page)
+            if let issue = engine.issue, !(page == .home && issue.remedy == .models) {     // 首页自己有下载模型的引导
+                IssueStrip(issue: issue, page: $page, settingsTab: $settingsTab)
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -174,11 +127,7 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 1020, minHeight: 680)
         .background(WindowConfigurator())
-        .overlay { if engine.enrollConfirming { EnrollConfirmSheet() } }
-        .overlay { if engine.enrolling { EnrollOverlay() } }
-        .overlay { if workshop.micEnrolling { MicEnrollOverlay() } }
-        .onAppear { workshop.attachVault(engine.vault) }
-        .onChange(of: engine.vault) { _, v in workshop.attachVault(v) }
+        .overlay { if let enrollment = workshop.enrollment { MicEnrollOverlay(enrollment: enrollment) } }
     }
 
     @ViewBuilder private var content: some View {
@@ -336,12 +285,11 @@ private struct WindowConfigurator: NSViewRepresentable {
 
 // 品牌：言壤. + 版本（工具栏左侧，紧随红绿灯）
 private struct BrandTitle: View {
-    @EnvironmentObject var engine: Engine
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text("言壤").font(.system(size: 17, weight: .semibold))
             Text(".").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brand)
-            Text("v\(engine.version)").font(.system(size: 13))
+            Text(appVersion).font(.system(size: 13))
                 .foregroundStyle(Color.textTertiary).padding(.leading, 5)
         }
         .fixedSize()
@@ -390,92 +338,13 @@ private struct SegItem: View {
     }
 }
 
-// ============================================================================
-//  统一麦克风朗读注册浮层（CAM++ 离线声纹 + 实时 ECAPA 同步写入，一录双通）
-// ============================================================================
-private struct MicEnrollOverlay: View {
-    @EnvironmentObject var workshop: WorkshopEngine
-    private var isSelf: Bool { workshop.micEnrollName == "我" }
-    private var extracting: Bool { workshop.micEnrollPhase == "extracting" }
-
-    var body: some View {
-        EnrollCard(width: 470) {
-            HStack(spacing: 8) {
-                Image(systemName: "mic.fill").foregroundStyle(Color.brand)
-                Text(isSelf ? "录入「我的声音」" : "录入「\(workshop.micEnrollName)」的声音")
-                    .font(.system(size: 18, weight: .semibold))
-            }
-            Text(
-                isSelf
-                    ? "请用平时聊天的音量自然朗读下方文字（采集满 20 秒后自动完成，实时与导入录音都会记住你的声音，原始音频不留盘）："
-                    : "请让「\(workshop.micEnrollName)」用自然语速说几句话，采集满 \(Int(workshop.micEnrollTarget)) 秒即可记住 TA 的声音："
-            )
-            .font(.system(size: 14))
-            .foregroundStyle(Color.textSecondary)
-            .multilineTextAlignment(.center)
-
-            Text(kEnrollScript)
-                .font(.system(size: 16)).lineSpacing(6)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.sunken))
-
-            VStack(spacing: 8) {
-                // 实时麦克风音量电平条：开口说话立刻跳动，肉眼确认麦克风已接通
-                if !extracting {
-                    HStack(spacing: 8) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 13))
-                            .foregroundStyle(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.sunken)
-                                Capsule()
-                                    .fill(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
-                                    .frame(width: max(6, geo.size.width * workshop.micEnrollLevel))
-                                    .animation(.linear(duration: 0.07), value: workshop.micEnrollLevel)
-                            }
-                        }
-                        .frame(height: 6)
-                        Text(workshop.micEnrollLevel > 0.15 ? "收音中" : "请说话")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(workshop.micEnrollLevel > 0.15 ? Color.ok : Color.textTertiary)
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                }
-                ProgressView(value: min(1.0, workshop.micEnrollProgress))
-                    .tint(Color.brand)
-                HStack {
-                    Text(extracting
-                         ? "正在保存声音特征…"
-                         : String(format: "已采集有效人声 %.1f / %.0f 秒", workshop.micEnrollVoiced, workshop.micEnrollTarget))
-                        .font(.system(size: 13.5)).monospacedDigit()
-                        .foregroundStyle(extracting ? Color.brand : Color.textSecondary)
-                    Spacer()
-                    if !extracting {
-                        Text("\(Int(workshop.micEnrollProgress * 100))%")
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundStyle(Color.textTertiary)
-                    }
-                }
-            }
-
-            Button("取消") { workshop.cancelMicEnroll() }
-                .controlSize(.large)
-                .disabled(extracting)
-                .clickable()
-        }
-    }
-}
-
-// 状态丸：圆角胶囊 + 彩色圆点 + 文字（聆听中/已暂停/准备中）
+// 状态丸：圆角胶囊 + 彩色圆点 + 文字
 struct StatusPill: View {
     @EnvironmentObject var engine: Engine
-    private var color: Color { engine.listening ? .ok : (engine.muted ? Color.textTertiary : .warn) }
     var body: some View {
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 9, height: 9)
-            Text(engine.muted ? "已暂停" : engine.listening ? "聆听中" : "准备中")
+            Circle().fill(engine.statusColor).frame(width: 9, height: 9)
+            Text(engine.statusText)
                 .font(.system(size: 13.5, weight: .medium))
         }
         .padding(.horizontal, 11).padding(.vertical, 6)
@@ -485,101 +354,43 @@ struct StatusPill: View {
     }
 }
 
-// 注册稿子:照着读即可建好声纹(说明 + 再读提示都并入正文,读出来就是引导,稿子下方不再另设提示)。
-private let kEnrollScript =
-    "你好，我正在为这台设备注册我的声音。从现在起，它只会记录我本人说的话，" +
-    "自动忽略身边其他人的交谈和外放的视频声音。请用平时聊天的音量，自然地把这段话读完就好，" +
-    "中间停顿一下也没关系。它只采集你的声音，与你读的内容无关。读完了倒计时还没结束，从头再读一遍就行。"
-
-// 浮层通用底座:暗化背景 + 居中卡片
-private struct EnrollCard<Content: View>: View {
-    let width: CGFloat
-    @ViewBuilder var content: Content
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.45).ignoresSafeArea()
-            VStack(spacing: 16) { content }
-                .padding(32).frame(width: width)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.hairline, lineWidth: 1))
-                .shadow(color: .black.opacity(0.3), radius: 24, y: 8)
-        }
-    }
-}
-
-// ============================================================================
-//  注册第一段：确认须知 —— 「确定」开始朗读、「取消」关闭(两键真实生效)
-// ============================================================================
-private struct EnrollConfirmSheet: View {
+// 问题条：现在记不下来、或有事要用户知道时出现在顶栏下面，每一页都看得到
+private struct IssueStrip: View {
     @EnvironmentObject var engine: Engine
-    var body: some View {
-        EnrollCard(width: 380) {
-            Image(systemName: "checkmark.shield.fill").font(.system(size: 34)).foregroundStyle(Color.brand)
-            Text("声纹注册").font(.system(size: 18, weight: .semibold))
-            Text("点击确认后，照着稿子读就可以了。")
-                .font(.system(size: 14)).foregroundStyle(Color.textSecondary)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
-                Button("取消") { engine.dismissEnrollConfirm() }
-                    .buttonStyle(.bordered).controlSize(.large).clickable()
-                Button("确定") { engine.confirmEnroll() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).tint(Color.brand).clickable()
-            }
-            .padding(.top, 4)
-        }
-    }
-}
+    let issue: Issue
+    @Binding var page: Page
+    @Binding var settingsTab: SettingsTab
 
-// ============================================================================
-//  注册第二段：朗读窗 —— 显示稿子 + 倒计时(读出声才倒数) + 进度 + 随时取消
-//  enrolling 期间覆盖全窗;采够「有效语音」即由引擎收尾、浮层自动消失。
-// ============================================================================
-private struct EnrollOverlay: View {
-    @EnvironmentObject var engine: Engine
-    private let targetSec = 20.0     // = 引擎 ENROLL_VOICED_SEC
-    private var remaining: Int { max(0, Int(ceil(targetSec - engine.enrollVoiced))) }   // 倒计时:还需朗读秒数
     var body: some View {
-        EnrollCard(width: 480) {
-            HStack(spacing: 8) {
-                Image(systemName: "mic.fill").foregroundStyle(Color.brand)
-                Text("请照着下面的文字朗读").font(.system(size: 16, weight: .semibold))
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.warn)
+            Text(issue.text).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                .help(issue.detail)
+            Spacer(minLength: 8)
+            switch issue.remedy {
+            case .micSettings: button("打开系统设置") { openMicrophoneSettings() }
+            case .models: button("去下载模型") { go(.models) }
+            case .path: button("看看保存位置") { go(.path) }
+            case .config: button("打开配置文件") { engine.openConfig() }
+            case nil: EmptyView()
             }
-            // 稿子
-            Text(kEnrollScript)
-                .font(.system(size: 16)).lineSpacing(6)
-                .foregroundStyle(Color.appFg)
-                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.sunken))
-            // (说明与"再读一遍"提示已并入上面的朗读稿子,此处不再重复)
-            // 倒计时 + 进度
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(remaining)").font(.system(size: 40, weight: .bold, design: .rounded))
-                    .monospacedDigit().foregroundStyle(remaining == 0 ? Color.ok : Color.brand)
-                Text("秒").font(.system(size: 15)).foregroundStyle(Color.textSecondary)
+            if issue.short == nil {         // 记不下来的问题不能关掉，解决了会自己消失
+                Button("知道了") { engine.dismissIssue() }.buttonStyle(.plain)
+                    .font(.system(size: 13.5)).foregroundStyle(Color.textSecondary).clickable()
             }
-            Text(remaining == 0 ? "采集完成，正在生成声纹…" : "还需朗读约这么久（读出声才会倒数）")
-                .font(.caption).foregroundStyle(Color.textTertiary)
-            ProgressView(value: min(1, engine.enrollProgress)).frame(width: 320)
-            Button("取消") { engine.cancelEnroll() }
-                .buttonStyle(.bordered).controlSize(.large).padding(.top, 4).clickable()
         }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.warn.opacity(0.12)))
+        .padding(.horizontal, 20).padding(.bottom, 10)
     }
-}
 
-#Preview("首页") {
-    @Previewable @StateObject var engine = Engine()
-    @Previewable @StateObject var workshop = WorkshopEngine()
-    HomeView(page: .constant(.home), settingsTab: .constant(.lang))
-        .environmentObject(engine)
-        .environmentObject(workshop)
-        .frame(width: 1000, height: 700)
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).controlSize(.regular).clickable()
+    }
+
+    private func go(_ tab: SettingsTab) { (settingsTab, page) = (tab, .settings) }
 }
 
 #Preview("完整导航") {
-    @Previewable @StateObject var engine = Engine()
-    RootView()
-        .environmentObject(engine)
-        .frame(width: 1000, height: 700)
+    RootView().sampled().frame(width: 1100, height: 750)
 }

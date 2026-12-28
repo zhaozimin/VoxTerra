@@ -2,19 +2,19 @@ import SwiftUI
 import AppKit
 
 /*
- * [INPUT]: 依赖 Engine、Startup(登录项/静默偏好)、card()、Color 令牌
- * [OUTPUT]: 对外提供 SettingsView（标签页式设置：语言时区/模型下载/保存位置/关键词/参数/配置/启动）
- * [POS]: 设置页，1:1 复刻 desktop/src/pages/Settings.tsx（页内胶囊标签 + 内容区）；模型下载页驱动 Engine.models
+ * [INPUT]: 依赖 Engine 的设置回显与保存、Startup(登录项/静默偏好)、ModelsTab、pickFolder、card()、Color 令牌
+ * [OUTPUT]: 对外提供 SettingsView（标签页式设置：语言时区/模型下载/保存位置/关键词/参数/配置/启动）与 SettingsTab
+ * [POS]: 设置页（页内胶囊标签 + 内容区）。显示的都是引擎正在用的值；关键词与参数改完点保存才发给引擎
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
 // ============================================================================
-//  参数定义（与 Python 引擎 settings_ui.PARAMS 一致）
+//  参数定义（默认值与 settings.Params 一致，由 tests/contract/params.json 对照）
 // ============================================================================
 struct Param: Identifiable {
-    var id: String { name }
+    var id: String { key }
     let name: String
-    let key: String            // 对应 config.yaml 键(下发 set_params / 从回显取值)
+    let key: String            // config.yaml 里的键，下发与回显都用它
     let min: Double, max: Double, step: Double, def: Double
     let isInt: Bool
     let lo: String, hi: String
@@ -131,8 +131,7 @@ private struct LangTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            LangRow(label: "界面语言", hint: "菜单与窗口显示的语言",
-                    sel: Binding(get: { engine.cfgUILang }, set: { engine.setUILang($0) }), opts: langOpts)
+            LangRow(label: "界面语言", hint: "窗口与菜单目前只有中文", sel: .constant("zh"), opts: [("zh", "简体中文")])
             Divider()
             LangRow(label: "主语言（转写语言）", hint: "你日常主要说的话，决定识别引擎优先识别的语言",
                     sel: Binding(get: { engine.cfgPrimaryLang }, set: { engine.setPrimaryLang($0) }), opts: langOpts)
@@ -152,7 +151,7 @@ private struct LangRow: View {
     let label: String, hint: String
     @Binding var sel: String
     let opts: [(String, String)]
-    private var current: String { opts.first { $0.0 == sel }?.1 ?? "" }
+    private var current: String { opts.first { $0.0 == sel }?.1 ?? sel }      // 配置文件里手写的值，照原样显示
 
     var body: some View {
         HStack(spacing: 16) {
@@ -190,311 +189,6 @@ private struct LangRow: View {
     }
 }
 
-// ---------------------------------------------------------------- 模型下载
-private struct ModelsTab: View {
-    @EnvironmentObject var engine: Engine
-    @EnvironmentObject var workshop: WorkshopEngine
-    @State private var showMoreModels = false
-
-    private var turboModel: ModelItem? { engine.models.first(where: { $0.id == "turbo" }) }
-    private var senseVoiceModel: ModelItem? { engine.models.first(where: { $0.id == "sensevoice" }) }
-    private var extraModels: [ModelItem] {
-        engine.models.filter { $0.id != "turbo" && $0.id != "sensevoice" }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("本地语音模型").font(.system(size: 16, weight: .semibold))
-                Text("模型下载后全程在你自己的电脑上离线运行，选一张下载完成即可直接使用。")
-                    .font(.system(size: 13.5)).foregroundStyle(Color.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18).padding(.vertical, 13).card()
-
-            if let note = engine.modelNote {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.clockwise.circle")
-                    Text(note).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 13)).foregroundStyle(Color.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(Color.brandSubtle, in: RoundedRectangle(cornerRadius: 8))
-            }
-
-            // 双主卡并排：标准推荐(Whisper Turbo) + 轻量快速(SenseVoice)
-            HStack(spacing: 12) {
-                if let m = turboModel {
-                    FeaturedModelCard(
-                        model: m,
-                        badgeText: "标准推荐",
-                        badgeFg: Color.brand,
-                        badgeBg: Color.brandSubtle
-                    )
-                }
-                if let m = senseVoiceModel {
-                    FeaturedModelCard(
-                        model: m,
-                        badgeText: "轻量快速",
-                        badgeFg: Color.info,
-                        badgeBg: Color.info.opacity(0.14)
-                    )
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
-            // 离线多人分声组件（大白话，无技术术语）
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("离线多人分声组件")
-                            .font(.system(size: 15.5, weight: .semibold))
-                        if workshop.modelsReady {
-                            Badge(text: "已就绪", fg: Color.ok, bg: Color.ok.opacity(0.15))
-                        }
-                    }
-                    Text("导入录音文件时自动区分不同说话人；首次导入录音也会自动下载。")
-                        .font(.system(size: 13)).foregroundStyle(Color.textTertiary)
-                }
-                Spacer()
-                Text("≈ 30 MB").font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Color.textTertiary).frame(width: 78, alignment: .trailing)
-                Group {
-                    if workshop.modelsReady {
-                        Label("已就绪", systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 13.5)).foregroundStyle(Color.ok)
-                    } else {
-                        Button { workshop.downloadDiarizeModels() } label: {
-                            Label("下载", systemImage: "arrow.down.circle")
-                        }
-                        .buttonStyle(.bordered).tint(Color.brand).clickable()
-                    }
-                }
-                .frame(width: 156, alignment: .trailing)
-            }
-            .padding(.horizontal, 18).padding(.vertical, 13)
-            .card()
-
-            // 其余模型档位折叠收纳（默认收起，减少小白选择负担）
-            VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { showMoreModels.toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: showMoreModels ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.textTertiary)
-                            .frame(width: 14)
-                        Text("更多模型档位（可选）")
-                            .font(.system(size: 14.5, weight: .medium))
-                            .foregroundStyle(Color.textSecondary)
-                        Text("Whisper Small / Base / Tiny")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Color.textTertiary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .clickable()
-
-                if showMoreModels {
-                    Divider()
-                    VStack(spacing: 0) {
-                        ForEach(Array(extraModels.enumerated()), id: \.element.id) { i, m in
-                            if i > 0 { Divider() }
-                            ModelRow(model: m)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                }
-            }
-            .card()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            workshop.checkModelsReady()
-            engine.refreshLocalModels()
-        }
-    }
-}
-
-/// 主推双卡：标准推荐(Whisper Turbo) / 轻量快速(SenseVoice)
-private struct FeaturedModelCard: View {
-    @EnvironmentObject var engine: Engine
-    @EnvironmentObject var workshop: WorkshopEngine
-    let model: ModelItem
-    let badgeText: String
-    let badgeFg: Color
-    let badgeBg: Color
-
-    private var isSenseVoice: Bool { model.id == "sensevoice" }
-    private var isActive: Bool {
-        if isSenseVoice {
-            return workshop.activeAsrModelID == "sensevoice" && workshop.sensevoiceReady
-        }
-        return workshop.activeAsrModelID == model.id && model.state == .downloaded
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text(model.name).font(.system(size: 17, weight: .bold))
-                Badge(text: badgeText, fg: badgeFg, bg: badgeBg)
-                if isActive { Badge(text: "使用中", fg: Color.ok, bg: Color.ok.opacity(0.15)) }
-                Spacer()
-                Text(model.sizeText)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Color.textTertiary)
-            }
-            Text(model.desc)
-                .font(.system(size: 13.5))
-                .foregroundStyle(Color.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            HStack {
-                Spacer()
-                ModelActionControl(model: model)
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(isActive ? Color.ok.opacity(0.55) : .clear, lineWidth: 1.5)
-        )
-    }
-}
-
-private struct ModelRow: View {
-    @EnvironmentObject var engine: Engine
-    @EnvironmentObject var workshop: WorkshopEngine
-    let model: ModelItem
-
-    private var isActive: Bool {
-        workshop.activeAsrModelID == model.id && model.state == .downloaded
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(model.name).font(.system(size: 15, weight: .semibold))
-                    if isActive { Badge(text: "使用中", fg: Color.ok, bg: Color.ok.opacity(0.15)) }
-                }
-                Text(model.desc).font(.system(size: 13)).foregroundStyle(Color.textTertiary)
-            }
-            Spacer()
-            Text(model.sizeText).font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Color.textTertiary).monospacedDigit()
-                .frame(width: 78, alignment: .trailing)
-            ModelActionControl(model: model).frame(width: 156, alignment: .trailing)
-        }
-        .padding(.vertical, 9)
-    }
-}
-
-private struct ModelActionControl: View {
-    @EnvironmentObject var engine: Engine
-    @EnvironmentObject var workshop: WorkshopEngine
-    let model: ModelItem
-
-    private var isSenseVoice: Bool { model.id == "sensevoice" }
-    private var isActive: Bool {
-        if isSenseVoice {
-            return workshop.activeAsrModelID == "sensevoice" && workshop.sensevoiceReady
-        }
-        return workshop.activeAsrModelID == model.id && model.state == .downloaded
-    }
-
-    var body: some View {
-        if isSenseVoice {
-            if workshop.sensevoiceDownloading {
-                HStack(spacing: 8) {
-                    ProgressView(value: workshop.sensevoicePct).frame(width: 78)
-                    Text("\(Int(workshop.sensevoicePct * 100))%")
-                        .font(.system(size: 13, design: .monospaced))
-                        .monospacedDigit().foregroundStyle(Color.textSecondary)
-                }
-            } else if workshop.sensevoiceReady {
-                if isActive {
-                    Label("已就绪", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 13.5)).foregroundStyle(Color.ok)
-                } else {
-                    HStack(spacing: 8) {
-                        Button { workshop.selectAsrModel("sensevoice", engine: engine) } label: {
-                            Label("使用", systemImage: "checkmark.circle")
-                        }
-                        .buttonStyle(.bordered).tint(Color.brand).clickable()
-                        Button(role: .destructive) { workshop.deleteSenseVoice(engine: engine) } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.bordered).clickable()
-                        .help("删除此模型")
-                    }
-                }
-            } else {
-                Button {
-                    workshop.downloadSenseVoice { engine.refreshLocalModels() }
-                } label: {
-                    Label("下载", systemImage: "arrow.down.circle")
-                }
-                .buttonStyle(.borderedProminent).tint(Color.brand).clickable()
-            }
-        } else {
-            switch model.state {
-            case .notDownloaded:
-                Button { engine.downloadModel(model.id) } label: {
-                    Label("下载", systemImage: "arrow.down.circle")
-                }
-                .buttonStyle(.borderedProminent).tint(Color.brand).clickable()
-            case .downloading(let p):
-                HStack(spacing: 8) {
-                    ProgressView(value: p).frame(width: 66)
-                    Text("\(Int(p * 100))%").font(.system(size: 13, design: .monospaced))
-                        .monospacedDigit().foregroundStyle(Color.textSecondary)
-                    Button { engine.cancelModel(model.id) } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain).foregroundStyle(Color.textTertiary).clickable()
-                    .help("停止下载（已下部分保留，下次续传）")
-                }
-            case .downloaded:
-                if isActive {
-                    Label("已就绪", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 13.5)).foregroundStyle(Color.ok)
-                } else {
-                    HStack(spacing: 8) {
-                        Button { workshop.selectAsrModel(model.id, engine: engine) } label: {
-                            Label("使用", systemImage: "checkmark.circle")
-                        }
-                        .buttonStyle(.bordered).tint(Color.brand).clickable()
-                        Button(role: .destructive) { engine.deleteModel(model.id) } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.bordered).clickable()
-                        .help("删除此模型")
-                    }
-                }
-            }
-        }
-    }
-}
-
-// 小徽标（推荐/使用中）
-private struct Badge: View {
-    let text: String, fg: Color, bg: Color
-    var body: some View {
-        Text(text).font(.system(size: 11.5, weight: .semibold))
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(bg)).foregroundStyle(fg)
-    }
-}
-
 // ---------------------------------------------------------------- 保存位置
 private struct PathTab: View {
     @EnvironmentObject var engine: Engine
@@ -509,18 +203,11 @@ private struct PathTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color.sunken))
                 Button("更改…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.allowsMultipleSelection = false
-                    panel.prompt = "选择"
-                    if panel.runModal() == .OK, let url = panel.url {
-                        engine.setVault(url.path)
-                    }
+                    if let folder = pickFolder() { engine.setVault(folder) }
                 }
                 .controlSize(.large).clickable()
             }
-            Text("笔记按日期写成 Markdown；外置盘掉线会自动回退内置备用盘，绝不丢字。")
+            Text("笔记按日期写成 Markdown。保存位置所在的磁盘断开时，新记的文字先放在本机，接回后自动并入。已有的笔记不会跟着搬家。")
                 .font(.system(size: 13.5)).foregroundStyle(Color.textTertiary)
         }
         .padding(22)
@@ -532,27 +219,43 @@ private struct PathTab: View {
 // ---------------------------------------------------------------- 关键词
 private struct KeywordsTab: View {
     @EnvironmentObject var engine: Engine
-    @State private var text = ""
-    @State private var saved = false
+    @State private var draft: String?           // 改过还没保存的；没改过时跟着引擎走
+    @State private var sent = false
+
+    private var text: Binding<String> {
+        Binding(get: { draft ?? engine.cfgKeywords }, set: { (draft, sent) = ($0, false) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("每行一条：直接写常用专有名称作关键词（如 言壤、Obsidian，自动作用于实时与离线转写）；需要强纠错时写「错词 = 正词」。两种写法可混用，保存即生效。")
                 .font(.system(size: 13.5)).foregroundStyle(Color.textTertiary)
-            KeywordsEditor(text: $text)
+            KeywordsEditor(text: text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.sunken))
             HStack {
-                if saved { Label("已保存，即时生效", systemImage: "checkmark").font(.system(size: 13.5)).foregroundStyle(Color.ok) }
+                if sent { SavedLabel(saving: engine.isSaving("keywords")) }
                 Spacer()
-                Button("保存关键词") { engine.saveKeywords(text); saved = true }
-                    .controlSize(.large).keyboardShortcut(.defaultAction).clickable()
+                Button("保存关键词") {
+                    engine.saveKeywords(text.wrappedValue)
+                    (draft, sent) = (nil, true)
+                }
+                .controlSize(.large).keyboardShortcut(.defaultAction)
+                .disabled(!engine.loaded || draft == nil).clickable()
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .card()
-        .onAppear { text = engine.cfgKeywords }
-        .onChange(of: text) { _, _ in saved = false }
+    }
+}
+
+/// 点了保存之后：引擎写好之前说「正在保存」，写好了才说「已保存」。
+private struct SavedLabel: View {
+    let saving: Bool
+    var body: some View {
+        Label(saving ? "正在保存…" : "已保存，立即生效", systemImage: saving ? "ellipsis" : "checkmark")
+            .font(.system(size: 13.5)).foregroundStyle(saving ? Color.textSecondary : Color.ok)
     }
 }
 
@@ -612,79 +315,66 @@ private struct KeywordsEditor: NSViewRepresentable {
 // ---------------------------------------------------------------- 参数设置
 private struct ParamsTab: View {
     @EnvironmentObject var engine: Engine
-    @EnvironmentObject var workshop: WorkshopEngine
     @Binding var page: Page
-    @State private var vals: [String: Double] = Dictionary(uniqueKeysWithValues: PARAMS.map { ($0.name, $0.def) })
-    @State private var saved = false
+    @State private var draft: [String: Double] = [:]        // 改过还没保存的；没改过的跟着引擎走
+    @State private var sent = false
 
     private let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-    private var voiceEnrolled: Bool {
-        engine.enrolled || workshop.contacts.contains(where: { $0.role == "self" && $0.sample_count > 0 })
+
+    private func value(_ p: Param) -> Binding<Double> {
+        Binding(get: { draft[p.key] ?? engine.cfgParams[p.key] ?? p.def }, set: { (draft[p.key], sent) = ($0, false) })
+    }
+
+    private func save(_ values: [String: Double]) {
+        engine.saveParams(values)
+        (draft, sent) = ([:], true)
     }
 
     var body: some View {
         VStack(spacing: 10) {
             // 4×2 紧凑宫格 + 清晰字号：一屏完整放进窗口，不出现纵向滚动条
             LazyVGrid(columns: cols, spacing: 10) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("白天实时声纹门").font(.system(size: 15.5, weight: .semibold))
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark.shield.fill").font(.system(size: 13))
-                            Text(voiceEnrolled ? "已注册" : "未注册").font(.system(size: 13))
-                        }
-                        .foregroundStyle(voiceEnrolled ? Color.ok : Color.danger)
-                    }
-                    HStack {
-                        HStack(spacing: 8) {
-                            Text("过滤非本人").font(.system(size: 13.5)).foregroundStyle(Color.textSecondary)
-                            Toggle("", isOn: Binding(
-                                get: { engine.speakerOn },
-                                set: { engine.setSpeakerGate($0) }
-                            )).toggleStyle(.switch).labelsHidden()
-                                .disabled(!voiceEnrolled).clickable()
-                        }
-                        Spacer()
-                        Button { page = .contacts } label: {
-                            Label("前往声纹名录", systemImage: "arrow.right.circle")
-                        }
-                        .buttonStyle(.bordered).clickable()
-                    }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 14).card()
-
-                ForEach(PARAMS) { p in
-                    ParamCard(p: p, value: Binding(
-                        get: { vals[p.name] ?? p.def },
-                        set: { vals[p.name] = $0; saved = false }
-                    ))
-                }
+                gateCard
+                ForEach(PARAMS) { ParamCard(p: $0, value: value($0)) }
             }
             Spacer(minLength: 0)
             Divider()
             HStack(spacing: 12) {
                 Spacer()
-                if saved {
-                    Label("已保存，即时生效", systemImage: "checkmark")
-                        .font(.system(size: 13.5)).foregroundStyle(Color.ok)
-                }
-                Button {
-                    for p in PARAMS { vals[p.name] = p.def }
-                    engine.saveParams(paramPayload()); saved = true
-                } label: {
+                if sent { SavedLabel(saving: engine.isSaving("params")) }
+                Button { save(Dictionary(uniqueKeysWithValues: PARAMS.map { ($0.key, $0.def) })) } label: {
                     Label("恢复默认", systemImage: "arrow.counterclockwise")
                 }
-                .buttonStyle(.borderless).clickable()
-                Button("保存设置") { engine.saveParams(paramPayload()); saved = true }
-                    .controlSize(.large).keyboardShortcut(.defaultAction).clickable()
+                .buttonStyle(.borderless).disabled(!engine.loaded).clickable()
+                Button("保存设置") { save(draft) }
+                    .controlSize(.large).keyboardShortcut(.defaultAction)
+                    .disabled(!engine.loaded || draft.isEmpty).clickable()
             }
         }
-        .onAppear { for p in PARAMS { if let v = engine.cfgParams[p.key] { vals[p.name] = v } } }
     }
 
-    private func paramPayload() -> [String: Double] {
-        Dictionary(uniqueKeysWithValues: PARAMS.map { ($0.key, vals[$0.name] ?? $0.def) })
+    private var gateCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("白天实时声纹门").font(.system(size: 15.5, weight: .semibold))
+                Spacer()
+                Label(engine.enrolled ? "已注册" : "未注册", systemImage: "checkmark.shield.fill")
+                    .font(.system(size: 13)).foregroundStyle(engine.enrolled ? Color.ok : Color.danger)
+            }
+            HStack {
+                Toggle("过滤非本人", isOn: Binding(get: { engine.speakerOn }, set: { engine.setSpeakerGate($0) }))
+                    .toggleStyle(.switch).font(.system(size: 13.5)).foregroundStyle(Color.textSecondary)
+                    .disabled(!engine.enrolled).clickable()
+                Spacer()
+                Button { page = .contacts } label: {
+                    Label("前往声纹名录", systemImage: "arrow.right.circle")
+                }
+                .buttonStyle(.bordered).clickable()
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(maxHeight: .infinity)            // 与同一行的滑块卡等高
+        .card()
     }
 }
 
@@ -692,7 +382,7 @@ private struct ParamCard: View {
     let p: Param
     @Binding var value: Double
     private var fmt: String {
-        p.isInt ? String(Int(value.rounded())) : String(format: p.step < 0.05 ? "%.2f" : "%.1f", value)
+        p.isInt ? String(Int(value.rounded())) : String(format: p.step < 0.1 ? "%.2f" : "%.1f", value)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -731,7 +421,7 @@ private struct ParamSlider: View {
             let usable = max(1, w - thumb)
             let lo = range.lowerBound
             let span = range.upperBound - lo
-            let curX = r + CGFloat((value - lo) / span) * usable
+            let curX = r + CGFloat(min(1, max(0, (value - lo) / span))) * usable      // 配置文件里可以手写超出滑块范围的值
             let defX = r + CGFloat((def - lo) / span) * usable
 
             ZStack(alignment: .leading) {
@@ -765,7 +455,7 @@ private struct ConfigTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("高级配置文件（config.yaml）").font(.system(size: 16, weight: .semibold))
-            Text("这里是全部设置的底层文件，含术语偏置、回退目录等界面之外的项。改完重启生效，一般用户无需打开。")
+            Text("这里是全部设置的底层文件，含术语偏置、回退目录等界面之外的项。改完保存，几秒内生效；一般用户无需打开。")
                 .font(.system(size: 13.5)).foregroundStyle(Color.textTertiary)
             Button("在文本编辑器中打开") { engine.openConfig() }.controlSize(.large).clickable()
         }
@@ -816,10 +506,5 @@ private struct SwitchRow: View {
 }
 
 #Preview {
-    @Previewable @StateObject var engine = Engine()
-    @Previewable @StateObject var workshop = WorkshopEngine()
-    SettingsView(page: .constant(.settings), tab: .constant(.models))
-        .environmentObject(engine)
-        .environmentObject(workshop)
-        .frame(width: 1000, height: 700)
+    SettingsView(page: .constant(.settings), tab: .constant(.params)).sampled().frame(width: 1000, height: 700)
 }

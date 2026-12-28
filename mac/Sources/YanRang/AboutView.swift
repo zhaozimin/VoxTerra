@@ -1,14 +1,11 @@
 import SwiftUI
-import AppKit
 
 /*
- * [INPUT]: 依赖 Engine、Asset.logo、BrandIcon/Brand、Color 令牌、NSWorkspace
- * [OUTPUT]: 对外提供 AboutView（产品介绍 + 作者链接，真 logo + 真品牌图标）
- * [POS]: 关于页，1:1 复刻 desktop/src/pages/About.tsx
+ * [INPUT]: 依赖 Engine 的更新检查、appVersion、openLink、Asset.logo、BrandIcon/Brand、Color 令牌
+ * [OUTPUT]: 对外提供 AboutView（版本与检查更新 + 产品介绍 + 作者链接，真 logo + 真品牌图标）
+ * [POS]: 关于页。言壤只在两处联网，其一就是这里的「检查更新」，由用户点了才查
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-
-private func openURL(_ s: String) { if let u = URL(string: s) { NSWorkspace.shared.open(u) } }
 
 private enum IconKind { case sf(String), brand(String), starMap }
 
@@ -20,7 +17,7 @@ private struct LinkRow: View {
     @State private var hover = false
 
     var body: some View {
-        Button { openURL(url) } label: {
+        Button { openLink(url) } label: {
             HStack(spacing: 12) {
                 Group {
                     switch kind {
@@ -65,29 +62,22 @@ struct AboutView: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 8) {
-                    Label("v\(engine.version)", systemImage: "checkmark.seal.fill")
+                    Text(appVersion)
                         .font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill((engine.updateLatest == nil ? Color.ok : Color.warn).opacity(0.15)))
-                        .foregroundStyle(engine.updateLatest == nil ? Color.ok : Color.warn)
-                    if let v = engine.updateLatest {
-                        Button { openURL("https://github.com/zhaozimin/VoxTerra/releases/latest") } label: {
-                            Label("更新到 v\(v)", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.small).clickable()
-                    } else {
-                        Text("已是最新版本").font(.system(size: 13)).foregroundStyle(Color.textTertiary)
-                    }
+                        .background(Capsule().fill(Color.sunken))
+                        .foregroundStyle(Color.textSecondary)
+                    updateRow
                 }
             }
 
             // 介绍
             VStack(alignment: .leading, spacing: 7) {
                 Text("言壤 在你自己的电脑上实时聆听麦克风，把你说的话记成当天的文字笔记。")
-                Bullet("全程本地运行，不联网、不上传")
-                Bullet("音频转写后立即丢弃，绝不写盘")
+                Bullet("语音只在这台电脑上处理，从不上传")
+                Bullet("实时录音转成文字后立即丢弃，不写盘；导入的录音只为每个人留几段 3 秒的试听片段")
                 Bullet("注册声纹后只记你本人，自动忽略外放视频与旁人")
-                Text("笔记按日期自动归档，随时可在「历史记录」里翻看。")
+                Text("笔记按日期自动归档，随时可在「历史」里翻看。")
             }
             .font(.system(size: 15)).foregroundStyle(Color.textSecondary).textSelection(.enabled)
             .padding(.top, 20)
@@ -117,6 +107,32 @@ struct AboutView: View {
     }
 }
 
+private extension AboutView {
+    @ViewBuilder var updateRow: some View {
+        switch engine.update {
+        case .available(let version):
+            Button { openLink("https://github.com/zhaozimin/VoxTerra/releases/latest") } label: {
+                Label("更新到 v\(version)", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .buttonStyle(.borderedProminent).tint(Color.brand).controlSize(.small).clickable()
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("正在检查…").font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+            }
+        case .upToDate:
+            Label("已是最新版本", systemImage: "checkmark.seal.fill").font(.system(size: 13)).foregroundStyle(Color.ok)
+        case .unchecked, .failed:
+            HStack(spacing: 8) {
+                if engine.update == .failed {
+                    Text("没有连上 GitHub").font(.system(size: 13)).foregroundStyle(Color.warn)
+                }
+                Button("检查更新") { engine.checkUpdate() }.controlSize(.small).clickable()
+            }
+        }
+    }
+}
+
 private func Bullet(_ s: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
         Circle().fill(Color.textTertiary).frame(width: 5, height: 5)
@@ -125,8 +141,5 @@ private func Bullet(_ s: String) -> some View {
 }
 
 #Preview {
-    @Previewable @StateObject var engine = Engine()
-    AboutView()
-        .environmentObject(engine)
-        .frame(width: 1000, height: 700)
+    AboutView().sampled().frame(width: 1000, height: 700)
 }

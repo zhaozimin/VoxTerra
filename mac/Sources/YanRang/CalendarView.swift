@@ -1,52 +1,51 @@
 import SwiftUI
 
 /*
- * [INPUT]: 依赖 SwiftUI、Foundation.Calendar、Color 令牌、card() 修饰器
+ * [INPUT]: 依赖 SwiftUI、NoteFolder.swift 的 Day(日期代号与历法)、Color 令牌、card() 修饰器
  * [OUTPUT]: 对外提供 CalendarView（月历选择器，带年/月下拉、记录红点）
- * [POS]: HistoryView 的左栏日历，1:1 复刻 desktop/src/components/ui/calendar.tsx 的视觉与交互
+ * [POS]: HistoryView 的左栏日历。日期全程用 "yyyy-MM-dd" 代号进出，今天是哪天由调用者说了算
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 
 struct CalendarView: View {
-    @Binding var selected: Date
-    let logDays: Set<String>          // "yyyy-MM-dd"，有记录的日子 → 红点
-    var cell: CGFloat = 42            // 放大格子（旧版太小）
+    @Binding var selected: String
+    let today: String
+    let logDays: Set<String>          // 有记录的日子 → 红点
+    var cell: CGFloat = 42
 
-    @State private var shown: Date = Date()   // 当前显示的月份（取该月任意一天）
+    @State private var shown = Date()   // 当前显示的月份（该月任意一天）
 
-    private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.firstWeekday = 1; return c }
+    private let cal = Day.calendar
     private let weekdays = ["日", "一", "二", "三", "四", "五", "六"]
-    private let years = Array(2015...(Calendar.current.component(.year, from: Date()) + 1))
+    private var years: [Int] { Array(2015...(cal.component(.year, from: Date()) + 1)) }
 
     // 6×7 网格：含相邻月补位
     private var grid: [Date] {
-        let comps = cal.dateComponents([.year, .month], from: shown)
-        let first = cal.date(from: comps)!
+        let first = cal.date(from: cal.dateComponents([.year, .month], from: shown))!
         let lead = cal.component(.weekday, from: first) - cal.firstWeekday
-        let startGap = (lead + 7) % 7
-        let origin = cal.date(byAdding: .day, value: -startGap, to: first)!
-        return (0..<42).map { cal.date(byAdding: .day, value: $0, to: origin)! }
+        return (0..<42).map { cal.date(byAdding: .day, value: $0 - lead, to: first)! }
     }
 
     private func setMonth(year: Int, month: Int) {
-        if let d = cal.date(from: DateComponents(year: year, month: month, day: 1)) { shown = d }
+        shown = cal.date(from: DateComponents(year: year, month: month, day: 1))!
     }
 
+    private func follow(_ day: String) { shown = Day.date(day) ?? shown }
+
     var body: some View {
+        let grid = grid, years = years
+        let year = cal.component(.year, from: shown), month = cal.component(.month, from: shown)
         VStack(spacing: 14) {
-            // 年/月下拉（居中，captionLayout=dropdown 的等价物）
+            // 年/月下拉（居中）
             HStack(spacing: 8) {
-                Picker("", selection: Binding(
-                    get: { cal.component(.month, from: shown) },
-                    set: { setMonth(year: cal.component(.year, from: shown), month: $0) }
-                )) {
+                Picker("月份", selection: Binding(get: { month }, set: { setMonth(year: year, month: $0) })) {
                     ForEach(1...12, id: \.self) { Text("\($0) 月").tag($0) }
                 }
                 .labelsHidden().pickerStyle(.menu).fixedSize().clickable()
 
-                Picker("", selection: Binding(
-                    get: { min(years.last!, max(years.first!, cal.component(.year, from: shown))) },
-                    set: { setMonth(year: $0, month: cal.component(.month, from: shown)) }
+                Picker("年份", selection: Binding(
+                    get: { min(years.last!, max(years.first!, year)) },
+                    set: { setMonth(year: $0, month: month) }
                 )) {
                     ForEach(years, id: \.self) { Text(String($0)).tag($0) }
                 }
@@ -67,7 +66,7 @@ struct CalendarView: View {
                 ForEach(0..<6, id: \.self) { row in
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { col in
-                            DayCell(date: grid[row * 7 + col])
+                            dayCell(grid[row * 7 + col], inMonth: cal.component(.month, from: grid[row * 7 + col]) == month)
                         }
                     }
                 }
@@ -75,21 +74,13 @@ struct CalendarView: View {
         }
         .padding(14)
         .card(12)
-        .onAppear { shown = selected }
-        .onChange(of: selected) { _, new in shown = new }   // 外部改日期(如「今天」)时，月份跟着跳过去
+        .onAppear { follow(selected) }
+        .onChange(of: selected) { _, new in follow(new) }   // 外部改日期(如「今天」)时，月份跟着跳过去；点到相邻月也翻过去
     }
 
-    @ViewBuilder
-    private func DayCell(date: Date) -> some View {
-        let inMonth = cal.isDate(date, equalTo: shown, toGranularity: .month)
-        let isToday = cal.isDateInToday(date)
-        let isSel = cal.isDate(date, inSameDayAs: selected)
-        let hasLog = logDays.contains(ymdKey(date))
-
-        Button {
-            selected = date
-            if !inMonth { shown = date }   // 点到相邻月 → 翻过去
-        } label: {
+    private func dayCell(_ date: Date, inMonth: Bool) -> some View {
+        let key = Day.key(date), isToday = key == today, isSel = key == selected
+        return Button { selected = key } label: {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isSel ? Color.brand : .clear)
@@ -97,7 +88,7 @@ struct CalendarView: View {
                     .font(.system(size: 15, weight: isToday || isSel ? .semibold : .regular))
                     .foregroundStyle(dayColor(inMonth: inMonth, isToday: isToday, isSel: isSel))
                 // 有记录红点（选中时藏起，避免压在红底上）
-                if hasLog && !isSel {
+                if logDays.contains(key) && !isSel {
                     Circle().fill(Color.brand).frame(width: 4, height: 4)
                         .offset(y: cell / 2 - 7)
                 }
@@ -106,6 +97,7 @@ struct CalendarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(key + (logDays.contains(key) ? "，有记录" : ""))
         .clickable()
     }
 

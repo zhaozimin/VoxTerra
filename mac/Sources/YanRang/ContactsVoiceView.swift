@@ -1,7 +1,7 @@
 import SwiftUI
 
 /*
- * [INPUT]: 依赖 WorkshopEngine(@EnvironmentObject)、Engine(@EnvironmentObject)、card()/clickable()、Color 令牌
+ * [INPUT]: 依赖 WorkshopEngine 与 Engine(@EnvironmentObject)、NoticeBar、card()/clickable()、Color 令牌
  * [OUTPUT]: 对外提供 ContactsVoiceView（声纹名录：机主「我」麦克风朗读 20 秒一录双通 + 熟人声纹现场录制与管理）
  * [POS]: mac/YanRang 的本地声纹名录页面，展示与维护 voiceprints.sqlite 中长期沉淀的声纹资产
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -14,6 +14,7 @@ struct ContactsVoiceView: View {
     @State private var editingName = ""
     @State private var newFriendName = ""
     @State private var needNameHint = false
+    @State private var deleting: EnrolledSpeaker?
     @FocusState private var friendNameFocused: Bool
 
     private var selfRecord: EnrolledSpeaker? {
@@ -21,6 +22,17 @@ struct ContactsVoiceView: View {
     }
     private var friendRecords: [EnrolledSpeaker] {
         workshop.contacts.filter { $0.role != "self" }
+    }
+
+    /// 实时记录与导入录音各存各的声纹，用麦克风朗读一次两边都有；只有一边时要说清楚。
+    private var myVoice: (tag: String, complete: Bool, hint: String) {
+        let samples = selfRecord?.sample_count ?? 0
+        switch (engine.enrolled, samples > 0) {
+        case (true, true): return ("已录入 · \(samples) 条样本", true, "实时录音会自动过滤旁人与视频外放，导入录音也会自动把你的话标成「我」。")
+        case (true, false): return ("只用于实时记录", false, "用麦克风再朗读一次，导入的录音也能自动把你的话标成「我」。")
+        case (false, true): return ("只用于导入的录音", false, "用麦克风再朗读一次，实时记录也能认出你，自动过滤旁人与视频外放。")
+        case (false, false): return ("未录入", false, "用麦克风朗读 20 秒让言壤记住你的声音：实时录音会自动过滤旁人与视频外放，导入录音也会自动把你的话标成「我」。")
+        }
     }
 
     var body: some View {
@@ -38,74 +50,43 @@ struct ContactsVoiceView: View {
                             HStack(spacing: 8) {
                                 Text("我的声音")
                                     .font(.system(size: 18, weight: .bold))
-                                if let me = selfRecord, me.sample_count > 0 {
-                                    Text("已录入 · \(me.sample_count) 条样本")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .padding(.horizontal, 9).padding(.vertical, 3)
-                                        .background(Capsule().fill(Color.ok.opacity(0.14)))
-                                        .foregroundStyle(Color.ok)
-                                } else {
-                                    Text("未录入")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .padding(.horizontal, 9).padding(.vertical, 3)
-                                        .background(Capsule().fill(Color.warn.opacity(0.15)))
-                                        .foregroundStyle(Color.warn)
-                                }
+                                Text(myVoice.tag)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .padding(.horizontal, 9).padding(.vertical, 3)
+                                    .background(Capsule().fill((myVoice.complete ? Color.ok : Color.warn).opacity(0.15)))
+                                    .foregroundStyle(myVoice.complete ? Color.ok : Color.warn)
                             }
-                            Text("用麦克风朗读 20 秒让言壤记住你的声音：实时录音会自动过滤旁人与视频外放，导入录音也会自动把你的话标成「我」。")
+                            Text(myVoice.hint)
                                 .font(.system(size: 14))
                                 .foregroundStyle(Color.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 10)
                         VStack(alignment: .trailing, spacing: 7) {
-                            Button { workshop.startMicEnroll(name: "我", seconds: 20) } label: {
-                                Label(selfRecord == nil ? "开始录制（20 秒）" : "重新录制（20 秒）", systemImage: "mic.fill")
+                            Button { workshop.startMicEnroll() } label: {
+                                Label(selfRecord == nil && !engine.enrolled ? "开始录制（20 秒）" : "重新录制（20 秒）", systemImage: "mic.fill")
                                     .font(.system(size: 14, weight: .medium))
                                     .frame(minWidth: 168)
                             }
                             .controlSize(.large)
                             .buttonStyle(.borderedProminent)
                             .tint(Color.brand)
-                            .disabled(workshop.micEnrolling)
+                            .disabled(workshop.enrollment != nil)
                             .clickable()
 
                             Button("或者从音频文件导入…") { workshop.enrollSelfFromAudioPicker() }
                                 .buttonStyle(.plain)
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color.textSecondary)
-                                .disabled(workshop.micEnrolling)
+                                .disabled(workshop.enrollment != nil)
                                 .clickable()
-                        }
-                    }
-
-                    if !workshop.noticeBanner.isEmpty || !workshop.lastError.isEmpty {
-                        Divider()
-                        if !workshop.lastError.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.danger)
-                                Text(workshop.lastError).font(.system(size: 13.5)).foregroundStyle(Color.danger)
-                                Spacer()
-                                if workshop.micPermissionDenied {
-                                    Button("打开系统麦克风权限") { workshop.openMicPrivacySettings() }
-                                        .controlSize(.regular).buttonStyle(.borderedProminent).tint(Color.brand).clickable()
-                                }
-                                Button("关闭") { workshop.lastError = ""; workshop.micPermissionDenied = false }
-                                    .buttonStyle(.plain).font(.system(size: 13))
-                            }
-                        }
-                        if !workshop.noticeBanner.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ok)
-                                Text(workshop.noticeBanner).font(.system(size: 13.5)).foregroundStyle(Color.appFg)
-                                Spacer()
-                                Button("关闭") { workshop.noticeBanner = "" }.buttonStyle(.plain).font(.system(size: 13))
-                            }
                         }
                     }
                 }
                 .padding(18)
                 .card()
+
+                NoticeBar()
 
                 // 熟人声纹列表 + 现场录制新增熟人
                 VStack(alignment: .leading, spacing: 12) {
@@ -140,7 +121,7 @@ struct ContactsVoiceView: View {
                             Label("麦克风录 15 秒", systemImage: "mic.badge.plus")
                         }
                         .controlSize(.regular)
-                        .disabled(workshop.micEnrolling)
+                        .disabled(workshop.enrollment != nil)
                         .clickable()
 
                         Button { workshop.refreshContacts() } label: {
@@ -202,9 +183,7 @@ struct ContactsVoiceView: View {
                                         editingName = sp.name
                                     }
                                     .controlSize(.regular).clickable()
-                                    Button("删除") {
-                                        workshop.deleteContact(id: sp.id)
-                                    }
+                                    Button("删除") { deleting = sp }
                                     .controlSize(.regular).foregroundStyle(Color.danger).clickable()
                                 }
                             }
@@ -220,5 +199,15 @@ struct ContactsVoiceView: View {
         }
         .background(Color.appBg)
         .onAppear { workshop.refreshContacts() }
+        .confirmationDialog("删除「\(deleting?.name ?? "")」的声纹？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { person in
+            Button("删除", role: .destructive) { workshop.deleteContact(id: person.id, name: person.name) }
+        } message: { _ in
+            Text("以后导入的录音不再自动认出 TA。已经写进笔记的名字不受影响。")
+        }
     }
+}
+
+#Preview {
+    ContactsVoiceView().sampled().frame(width: 1000, height: 700)
 }

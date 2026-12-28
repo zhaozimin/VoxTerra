@@ -135,20 +135,20 @@ struct StatTile: View {
     }
 }
 
-// 配置项状态：配好=绿勾 / 未配=红叉
+// 配置项状态：配好=绿勾 / 未配=红叉 / 还没读到(nil)=灰点，不替引擎下结论
 struct ConfigRow: View {
-    let ok: Bool
+    let ok: Bool?
     let label: String
     let detail: String
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+            Image(systemName: ok == nil ? "ellipsis.circle.fill" : ok == true ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.system(size: 16))
-                .foregroundStyle(ok ? Color.ok : Color.danger)
+                .foregroundStyle(ok == nil ? Color.textTertiary : ok == true ? Color.ok : Color.danger)
             Text(label).font(.system(size: 15, weight: .medium))
-            Text(detail)
+            Text(ok == nil ? "读取中…" : detail)
                 .font(.system(size: 14.5))
-                .foregroundStyle(ok ? Color.textSecondary : Color.danger)
+                .foregroundStyle(ok == false ? Color.danger : Color.textSecondary)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }
