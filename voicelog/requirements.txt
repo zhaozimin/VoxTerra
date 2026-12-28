@@ -1,13 +1,17 @@
-mlx-whisper
-silero-vad
-sounddevice
+# 需要哪些包写在这里，每个包用哪个版本写在 constraints.txt
+-c constraints.txt
+
+mlx-whisper     # 识别：Whisper，用 Apple 芯片的 GPU 运算
+sherpa-onnx     # 识别：SenseVoice；离线分人：Pyannote 3.0 与 CAM++
+silero-vad      # 听出一句话的起止
+speechbrain     # 实时声纹门：ECAPA-TDNN
+torch           # 上面两个的运算库
+sounddevice     # 麦克风
+av              # 解码 MP3、M4A、MP4 等录音，自带 FFmpeg
 numpy
-rumps
-pyyaml
+scipy           # 陌生说话人的层次聚类
+pypinyin        # 专名的同音纠正
+PyYAML
 tzdata
-speechbrain   # 声纹门控(ECAPA-TDNN 说话人验证)；依赖 torch/torchaudio(silero 已带入)
-sherpa-onnx   # 离线说话人分离(Pyannote 3.0 分割 + 达摩院 CAM++ 中文声纹，Apache-2.0)
-av            # PyAV 流式解码 MP4/MP3/M4A 等长音频(零 GB 级临时 WAV)
-scipy         # 跨全天未知说话人凝聚层次聚类(AHC)
-pypinyin      # 中文专有名称同音/近音自动纠偏(MIT，SenseVoice/Whisper 通用)
-pyobjc-framework-AVFoundation  # 启动主动申请麦克风权限(macOS)
+rumps           # 菜单栏外壳
+pyobjc-framework-AVFoundation   # 启动时申请麦克风权限

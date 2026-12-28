@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================================
-#  [INPUT]: 依赖系统里 3.10 以上的 Python；同目录的 requirements.txt；../launchd 的自启模板
+#  [INPUT]: 依赖系统里 3.11 以上的 Python；同目录的 requirements.txt 与 constraints.txt；../launchd 的自启模板
 #  [OUTPUT]: 虚拟环境 ~/voicelog-venv；~/Library/LaunchAgents 里的开机自启配置(写好，不启用)
 #  [POS]: 从源码运行菜单栏版的安装脚本。成品应用不需要它
 #  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -12,15 +12,15 @@ VENV="$HOME/voicelog-venv"
 PLIST="com.six.voicelog.menubar.plist"
 AGENT="$HOME/Library/LaunchAgents/$PLIST"
 
-echo "==> [1/3] 选择 Python（要 3.10 以上，优先 3.12；系统自带的 3.9 不行）"
+echo "==> [1/3] 选择 Python（要 3.11 以上，优先 3.12；系统自带的 3.9 不行）"
 PY=""
-for cand in python3.12 python3.13 python3.11 python3.10 python3; do
-  if command -v "$cand" >/dev/null && "$cand" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+for cand in python3.12 python3.13 python3.11 python3; do
+  if command -v "$cand" >/dev/null && "$cand" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
     PY="$(command -v "$cand")"
     break
   fi
 done
-[ -n "$PY" ] || { echo "!! 没有找到 3.10 以上的 Python，先安装：brew install python@3.12" >&2; exit 1; }
+[ -n "$PY" ] || { echo "!! 没有找到 3.11 以上的 Python，先安装：brew install python@3.12" >&2; exit 1; }
 echo "    ${PY}（$("$PY" --version)）"
 
 echo "==> [2/3] 建虚拟环境并安装依赖（首次要下载约 1 GB）"
