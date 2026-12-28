@@ -5,11 +5,13 @@
 [OUTPUT]: 对外提供 t()/set_language()/current()/whisper_lang()/system_lang()/lang_display()/
           enroll_intro()/enroll_script()/prompt()/SUPPORTED/LANG_ORDER
 [POS]: voicelog 的多语言中枢。UI 文案 + 注册朗读稿/须知 + whisper 转写语言，全部按当前语言取。
-       语言由 config 的 ui_language 决定(""=跟随系统)，切换后 UI 与转写语言同步改变。
+       界面文案看 ui_language，识别语言与提示词看 primary_language，互不影响；两者都是 ""=跟随系统。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 加语言只需在 STRINGS / ENROLL_* / PROMPT / LANG_NAMES 各加一项，并把代码加进 SUPPORTED/LANG_ORDER。
 """
+
+from collections.abc import Sequence
 
 SUPPORTED = ("zh", "en", "ja")
 LANG_ORDER = ("", "zh", "en", "ja")   # 菜单顺序，""=跟随系统
@@ -99,13 +101,16 @@ def enroll_script() -> str:
     return ENROLL_SCRIPT.get(_cur, ENROLL_SCRIPT["en"])
 
 
-def prompt() -> str:
-    """whisper 基础提示：主语言的提示 + (有辅语言则)夹杂提示。"""
+def prompt(custom: str = "", terms: Sequence[str] = ()) -> str:
+    """Whisper 的提示词：基础句 + 夹杂的外语 + 常用词，让它更可能一次就听对。全句都用主语言写：识别结果会跟着提示词的语言走。
+    custom 是用户自己写的中文基础句，只在主语言为中文时代替内置的那句。"""
     p = resolve(_primary)
-    base = PROMPT.get(p, PROMPT["en"])
+    base = custom if custom and p == "zh" else PROMPT[p]
     if _secondary in SUPPORTED and _secondary != p:
-        base += PROMPT_MIX.get(p, "").format(sec=LANG_NAMES.get(_secondary, _secondary))
-    return base
+        base += PROMPT_MIX[p].format(sec=LANG_NAMES[_secondary])
+    if terms:
+        base += STRINGS[p]["prompt_terms"].format(terms=(", " if p == "en" else "、").join(terms))
+    return base.strip()
 
 
 # ============================================================================
@@ -123,7 +128,7 @@ STRINGS = {
         "lang_menu": "界面语言：{name}", "primary_menu": "主语言：{name}", "secondary_menu": "辅语言：{name}",
         "vault": "保存位置 …/{p}（点此更改）",
         "keywords": "关键词管理…", "open_note": "打开今天的笔记", "quit": "退出",
-        "open_config": "打开配置文件（高级，改后重启生效）",
+        "open_config": "打开配置文件（高级，保存后几秒内生效）",
         "settings_menu": "参数设置…", "settings_title": "参数设置",
         "settings_sub": "拖滑块或直接改数字；保存即时生效（切句/断句两项会自动重连麦克风）。",
         "settings_reset": "恢复默认", "settings_saved_t": "设置已保存", "settings_saved_b": "新参数已即时生效。",
@@ -134,7 +139,7 @@ STRINGS = {
         "model_missing_t": "未找到语音模型",
         "model_missing_b": "配置(config.yaml)里 model 指向的目录没有模型权重。请检查该路径，或把 model 改为 \"auto\" 让程序自动下载。",
         "cur_version": "当前版本：{app} v{v}",
-        "upd_checking": "检查更新中…", "upd_latest": "✅ 已是最新版本：{app} v{v}",
+        "upd_checking": "检查更新中…", "upd_check_fail": "⚠️ 没能连上 GitHub，点此重试", "upd_latest": "✅ 已是最新版本：{app} v{v}",
         "upd_avail": "⚠️ 点击更新到最新版本：{app} v{v}",
         "upd_downloading": "⏳ 正在下载更新 {p}%…",
         "upd_confirm_t": "发现新版本 v{v}", "upd_ok": "立即更新", "upd_cancel": "稍后",
@@ -184,7 +189,7 @@ STRINGS = {
         "set_enroll_btn": "注册我的声音…", "set_kw_btn": "关键词管理…", "set_advanced_btn": "高级配置…",
         "set_save_btn": "保存设置",
         "about_tagline": "本地实时语音日志",
-        "about_intro": "言壤 在你自己的电脑上实时聆听麦克风，把你说的话记成当天的文字笔记。\n\n• 全程本地运行，不联网、不上传\n• 音频转写后立即丢弃，绝不写盘\n• 注册声纹后只记你本人，自动忽略外放视频与旁人\n\n笔记按日期自动归档，随时可在「历史记录」里翻看。",
+        "about_intro": "言壤 在你自己的电脑上实时聆听麦克风，把你说的话记成当天的文字笔记。\n\n• 识别全程在本机完成，录音和文字都不上传\n• 音频转写后立即丢弃，绝不写盘\n• 注册声纹后只记你本人，自动忽略外放视频与旁人\n\n笔记按日期自动归档，随时可在「历史记录」里翻看。",
         "about_check_btn": "检查更新", "about_home_btn": "作者主页", "about_obsidian_btn": "资料库",
     },
     "en": {
@@ -198,7 +203,7 @@ STRINGS = {
         "lang_menu": "Interface: {name}", "primary_menu": "Primary language: {name}", "secondary_menu": "Secondary language: {name}",
         "vault": "Save to …/{p} (click to change)",
         "keywords": "Keywords…", "open_note": "Open today's note", "quit": "Quit",
-        "open_config": "Open config (advanced; restart to apply)",
+        "open_config": "Open config (advanced; applies seconds after saving)",
         "settings_menu": "Settings…", "settings_title": "Settings",
         "settings_sub": "Drag sliders or type a number; saved changes apply immediately (VAD/silence auto-reconnect the mic).",
         "settings_reset": "Reset", "settings_saved_t": "Settings saved", "settings_saved_b": "New settings applied.",
@@ -209,7 +214,7 @@ STRINGS = {
         "model_missing_t": "Speech model not found",
         "model_missing_b": "The 'model' path in config.yaml has no model weights. Check the path, or set model to \"auto\" to auto-download.",
         "cur_version": "Current: {app} v{v}",
-        "upd_checking": "Checking for updates…", "upd_latest": "✅ Latest: {app} v{v}",
+        "upd_checking": "Checking for updates…", "upd_check_fail": "⚠️ Couldn't reach GitHub — click to retry", "upd_latest": "✅ Latest: {app} v{v}",
         "upd_avail": "⚠️ Click to update to {app} v{v}",
         "upd_downloading": "⏳ Downloading update {p}%…",
         "upd_confirm_t": "New version v{v}", "upd_ok": "Update now", "upd_cancel": "Later",
@@ -261,7 +266,7 @@ STRINGS = {
         "set_enroll_btn": "Register my voice…", "set_kw_btn": "Keywords…", "set_advanced_btn": "Advanced config…",
         "set_save_btn": "Save settings",
         "about_tagline": "Local real-time voice log",
-        "about_intro": "VoiceLog listens to your microphone on your own computer and turns what you say into today's text notes.\n\n• Runs fully on-device — never online, never uploaded\n• Audio is discarded right after transcription, never written to disk\n• Once your voiceprint is set, it logs only you and ignores playback and other people\n\nNotes are filed by date automatically; browse them anytime under History.",
+        "about_intro": "VoiceLog listens to your microphone on your own computer and turns what you say into today's text notes.\n\n• Recognition runs entirely on this Mac — nothing you say is uploaded\n• Audio is discarded right after transcription, never written to disk\n• Once your voiceprint is set, it logs only you and ignores playback and other people\n\nNotes are filed by date automatically; browse them anytime under History.",
         "about_check_btn": "Check for updates", "about_home_btn": "Author", "about_obsidian_btn": "Library",
     },
     "ja": {
@@ -275,7 +280,7 @@ STRINGS = {
         "lang_menu": "表示言語：{name}", "primary_menu": "主言語：{name}", "secondary_menu": "副言語：{name}",
         "vault": "保存先 …/{p}（クリックで変更）",
         "keywords": "キーワード管理…", "open_note": "今日のノートを開く", "quit": "終了",
-        "open_config": "設定ファイルを開く（上級。再起動で反映）",
+        "open_config": "設定ファイルを開く（上級。保存後数秒で反映）",
         "settings_menu": "設定…", "settings_title": "設定",
         "settings_sub": "スライダーか数値で調整。保存で即反映（VAD/無音は自動でマイク再接続）。",
         "settings_reset": "デフォルトに戻す", "settings_saved_t": "設定を保存しました", "settings_saved_b": "新しい設定を適用しました。",
@@ -286,7 +291,7 @@ STRINGS = {
         "model_missing_t": "音声モデルが見つかりません",
         "model_missing_b": "config.yaml の model が指すフォルダにモデルがありません。パスを確認するか、model を \"auto\" にして自動DLしてください。",
         "cur_version": "現在のバージョン：{app} v{v}",
-        "upd_checking": "アップデートを確認中…", "upd_latest": "✅ 最新版です：{app} v{v}",
+        "upd_checking": "アップデートを確認中…", "upd_check_fail": "⚠️ GitHub に接続できません。クリックで再試行", "upd_latest": "✅ 最新版です：{app} v{v}",
         "upd_avail": "⚠️ クリックで {app} v{v} に更新",
         "upd_downloading": "⏳ 更新をDL中 {p}%…",
         "upd_confirm_t": "新バージョン v{v}", "upd_ok": "今すぐ更新", "upd_cancel": "後で",
@@ -338,7 +343,7 @@ STRINGS = {
         "set_enroll_btn": "声紋を登録…", "set_kw_btn": "キーワード管理…", "set_advanced_btn": "詳細設定…",
         "set_save_btn": "設定を保存",
         "about_tagline": "ローカル・リアルタイム音声ログ",
-        "about_intro": "言壤 は自分のパソコン上でマイクを聞き取り、話した内容をその日のテキストノートに記録します。\n\n• すべて端末内で動作。ネット接続もアップロードもなし\n• 音声は文字化後すぐに破棄され、ディスクには保存されません\n• 声紋を登録すれば自分の声だけを記録し、外部の音や他人の声は無視します\n\nノートは日付ごとに自動整理。「履歴」からいつでも閲覧できます。",
+        "about_intro": "言壤 は自分のパソコン上でマイクを聞き取り、話した内容をその日のテキストノートに記録します。\n\n• 認識はすべてこの Mac 上で完結。音声も文字もアップロードしません\n• 音声は文字化後すぐに破棄され、ディスクには保存されません\n• 声紋を登録すれば自分の声だけを記録し、外部の音や他人の声は無視します\n\nノートは日付ごとに自動整理。「履歴」からいつでも閲覧できます。",
         "about_check_btn": "アップデートを確認", "about_home_btn": "作者ページ", "about_obsidian_btn": "ライブラリ",
     },
 }

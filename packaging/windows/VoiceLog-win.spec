@@ -1,8 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 # ============================================================================
-#  VoiceLog · Windows 打包配置 (PyInstaller, onedir → Inno Setup 出安装包)
-#  入口 voicelog/voicelog_win.py(跨平台托盘版)。faster-whisper 转写 + pystray 托盘。
-#  在 GitHub Actions windows-latest 上构建(见 .github/workflows/build-windows.yml)。
+#  [INPUT]: 依赖 PyInstaller；入口 voicelog/voicelog_win.py；设了 VOICELOG_BUNDLE_MODEL 时把模型打进包里
+#  [OUTPUT]: dist/VoiceLog/ —— faster-whisper 识别、pystray 托盘的 Windows 程序文件夹
+#  [POS]: Windows 构建的第一步，由 .github/workflows 的两个工作流调用；下一步是 installer.iss
 #  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 # ============================================================================
 import os

@@ -1,49 +1,75 @@
 # voicelog/
 > L2 | 父级: ../CLAUDE.md
 
-应用本体：一个常驻进程把贴身麦的语音实时切句、过门控、本地转写、写进当天 Markdown。音频绝不落盘。
-**一套引擎 · 两层外壳**：同一个 `VoiceLogApp`/`Recorder`/心跳，由 `app_flavor`(或 env `VOICELOG_FLAVOR`) 选形态——
-`lite`(默认)= 只在菜单栏，无 Dock；`full` = 常驻 Dock + 主窗口(首页/历史/设置/关于) 与菜单栏并存。
+言壤的 Python 侧。一个可执行入口，两种进程：
+
+- **实时引擎**把麦克风里的话逐句写进当天笔记。声音只在内存里，识别完即丢弃。
+- **离线进程**把录音文件按说话人转写，并进同一份笔记。做完一件事就退出。
+
+两个进程只共用数据目录：配置、模型、声纹名录、同一把笔记锁。
+SwiftUI 界面在 `../mac/`。它经 `bridge.py` 与实时引擎往来，经命令行调用离线进程。
+
+## 数据流
+```
+麦克风   → microphone → capture 切句 → recorder 三道门(时长 → 响度 → 声纹) → asr 识别 → text_polish 清洗 ┐
+                                                                                                    ├→ day_note → 当天笔记
+录音文件 → batch_worker → diarize(切人 → 认人 → asr 识别 → text_polish 清洗 → 与实时记录对时合并) ─────────┘
+```
 
 ## 成员清单
-- `voicelog_menubar.py`: 主程序与唯一进程。采集(sounddevice) → 切句(silero VADIterator) → **转写前三道门**(时长/能量近场/声纹) → 转写(mlx-whisper large-v3) → 复读+水印过滤 → 专名纠错(`apply_replace`:ASCII 键空白/连字符弹性匹配吸收 whisper「web coding/webcoding/Web-coding」多形态,键全小写则大小写不敏感、含大写则区分守 Cloud≠cloud,词边界防 iCloud 误伤;同构副本在 `voicelog_win.py`) → 按时区写当天笔记(外置盘掉线回退内置)。rumps 菜单栏：计数/滤除数、暂停、注册声音、声纹门开关、时区、保存位置、打开笔记、参数设置。**形态总开关 `FULL_APP`**：full 时 `floor_regular()` 常驻 Dock 并构建 `main_window.MainWindow`，每拍心跳刷新它。**Phase2/3 文件桥接**(供 SwiftUI 全窗口前端 `../mac/`)：tick 末尾 `_process_commands()`(消费 BRIDGE/commands.json)+`_write_state()`(写 BRIDGE/state.json,BRIDGE=~/Library/Application Support/VoiceLog,固定);桥接命令复用现成函数(toggle/enroll/set_config_*/set_vault/四档 download_model_by_id·model_cancel·use_model_by_id·delete_model_by_id;下载用代际守护防取消后重点踩状态,state 暴露 model_result/result_id 供前端显失败反馈)。**`HeadlessApp`**：env `VOICELOG_HEADLESS=1` 时走它——无 rumps/菜单栏,只跑 Recorder + 2s 循环写状态/读命令,供 SwiftUI App 作 sidecar 拉起(单图标完整 App)。**`run()` 启动即持有 `_begin_no_app_nap()` 的 `NSProcessInfo.beginActivity` 令牌至进程退出 → 退出 App Nap**(常驻引擎 4G footprint 闲置会被节流+换出 3.7G,致唤醒首拍卡顿;`AllowingIdleSystemSleep` 仅退 Nap、仍允许整机休眠)。菜单栏路径零改动。
-- `main_window.py`: **全窗口产品外壳(V1·full 形态)**。Dock 主窗口 = 侧边栏 + 四页：首页(状态/大开关/统计/今日实时流) · 历史(日期列+内容+跨日搜索) · 设置(复用 settings_ui 卡片工厂的滚动参数卡 + 保存位置 + 入口按钮) · 关于(介绍/版本/检查更新/作者链接)。**纯编排层**：经 `sys.modules[type(app).__module__]` 取活引擎、转调 app 现成回调，绝不复制业务。导入即用 `objc.Category` 给 rumps delegate 补「点 Dock 图标重开窗」。
-- `settings_ui.py`: **参数设置 UI 面**。门控阈值做成卡片式 滑块+可编辑数字框+范围+越小/越大说明。`make_param_card` 是**卡片单一真相源**——模态设置窗(`SettingsWindow.run_modal`)与全窗口设置页(main_window)共用它；`read_card_values` 统一读卡；`_quantize`/`_fmt` 纯函数可单测。
-- `voicelog_win.py`: **Windows/跨平台托盘版入口**(与 macOS 的 voicelog_menubar.py 对等)。同构管线
-  (采集→VAD→三道门→转写→过滤→写盘)+ 掉线自愈;转写注入 `transcribe_fw`,托盘用 pystray,无弹窗 UI
-  (设置改 config.yaml,声纹注册走托盘+系统通知)。数据落 `%APPDATA%\VoiceLog`。复用 speaker/i18n。
-- `transcribe_fw.py`: faster-whisper(CTranslate2) 转写封装,接口与 mlx_whisper.transcribe 对齐(吃 16k
-  float32,吐文本)。有 N 卡 cuda/float16,否则 cpu/int8。Windows 端的转写引擎,亦可在 Mac 验证。
-- `model_fetch.py`: 跨平台「模型获取」中枢(mac/win 共用)。**绕开 HF/镜像,直接从本项目 GitHub Release
-  下载模型 zip**(国内可达)。`download_model` = **自带重试的断点续传器**(为慢/频繁中断的网络而生,点一次磨到下满):
-  断后从 .part 精确字节带 Range 续(权威 total 取 Content-Range,认 206 分片);有进展清失速、每次断后至少歇 _MIN_NAP
-  杜绝热循环;连续 _MAX_STALLS 零进展或累计下载超 _ABS_CAP(4G)即放弃,绝不挂死;.part 放 dest 同盘(不被系统清、
-  落地不跨盘);should_cancel 可中途停(留 part 续),status dict 回填 ok/cancelled/fail。`model_ready` 判本地就绪。
-  config 模型项写 `auto` 即托管模式(放 …/VoiceLog/models)。是「三层模型兜底」第一层。`model_status_key()`
-  把「下载中/已就绪/托管缺失/直连缺失」四态收敛成纯函数(mac/win 共用,可单测),驱动菜单常显的模型状态行。
-- `update_check.py`: 跨平台「查更新」中枢。启动后台查 GitHub Releases 最新正式版,`is_newer` 纯函数比版本号。mac/win 共用。
-- `auto_update.py`: 「真·自动更新」执行层。点更新→下载新包→**三关校验**(codesign 签名完整 + spctl 公证放行 +
-  TeamID 是本人,挡篡改)→ mac 派 helper 等本进程退出后 `ditto` 原子替换+重启(失败回滚不致砖);win 跑新 Setup.exe
-  由 Inno 覆盖。`asset_url`/`app_bundle_root` 纯函数可单测。源码运行识别为非打包→退回打开下载页。
-- `speaker.py`: 声纹门控子模块。`SpeakerGate` 用 ECAPA-TDNN(speechbrain) 把语音映射成 192 维音色指纹，注册机主质心后逐句算余弦相似度裁决「是不是机主」。懒加载、fail-open(未注册/故障一律放行)、附「提取质量」自一致性指标。
-- `enroll_ui.py`: 声纹注册 UI 面(PyObjC/Cocoa)。`EnrollWindow` 两阶段：须知页(本地/隐私说明+开始按钮，不录音)→点开始→朗读页(句子+进度条)。纯展示层，采集逻辑在主文件 `Recorder.enroll`(质量驱动)，进度由 rumps.Timer 喂。
-- `replace_ui.py`: 关键词管理 UI 面(PyObjC/Cocoa，**模态**——无 Dock 进程唯有模态窗口能稳拿键盘焦点)。`ReplaceWindow.run_modal()` 返回编辑后的文本，主文件 `parse_corrections`/`write_corrections` 解析为「精确纠错 rules(`错=正`) + 识别词库 terms(单写目标词，注入 prompt)」并写回 config。
-- `i18n.py`: 多语言中枢(中/英/日)。**界面语言**(UI 文案+注册文案,config `ui_language`) 与 **主语言**(=whisper 转写语言,config `primary_language`) **解耦**；**辅语言**(`secondary_language`)注入 initial_prompt 强化中英混说偏置。菜单栏三子菜单独立切换。
-- `ui_common.py`: 各原生窗口公共底座。`KeyWindow`(模态窗基类：LSUIElement 无主菜单致标准编辑快捷键失效，在窗口层拦截 Cmd+C/V/X/A/Z 转发焦点文本框) + `BtnTarget`(按钮回调桥) + `make_label`/`make_rich_label`(标签) + `push_regular`/`pop_regular`(激活策略引用计数：开窗变前台、计数归零回无 Dock) + `floor_regular`(full 形态把 Regular 钉死垫底，模态子窗 push/pop 永不切回无 Dock)，被 enroll_ui / replace_ui / settings_ui / main_window 共用。
-- `config.yaml`: 运行配置(本机实际值)。模型路径、设备、时区、术语偏置、纠错表、**三道门阈值**、回退目录。
-- `config.example.yaml`: 配置模板，`cp` 成 config.yaml 后改。
-- `requirements.txt`: 依赖清单(mlx-whisper / silero-vad / sounddevice / speechbrain / rumps …)。
-- `install.sh`: venv 与依赖安装脚本。
-- `README.md` / `claude_prompt.md`: 使用说明 / 给 Agent 的部署提示。
-- `assets/`: 图标资源。`logo_src.png`(3D 写实彩色母版:麦克风+无限符号+绛红线,自带深色背景,**App/Dock/Finder/README 图标真相源**,make_icon/make_ico 由它裁满铺圆角) / `menubar.png`(品牌 logo 抠图→黑+alpha 模板图,**菜单栏状态栏用,保持原样**,isTemplate 自动反色) / `icon.png`(白色透明 logo,现仅供 Windows `_tray_image` 合成到深色圆角底;App/Dock 图标已改由 logo_src.png 出)。
-- `logs/`: 运行日志(out.log / err.log)，非源码。
 
-## 数据流(单向，如河流)
-```
-mic → q(queue) → VADIterator 切句 → _accept(时长→能量→声纹) → _transcribe(whisper) → is_junk 过滤 → write_line
-                                          │ 任一门不过 → _drop 计数，音频丢弃，永不进 whisper
-```
+### 入口与实时引擎
+- `voicelog_menubar.py`: 可执行入口，PyInstaller 与 launchd 都从这里启动。按参数与环境变量选形态：离线进程、无界面引擎、菜单栏应用。
+- `engine.py`: 一台实时引擎。把设置、录音、模型、笔记接在一起，执行界面的命令，每 2 秒写出状态。版本号 `VERSION` 的唯一出处。
+- `bridge.py`: 引擎与 SwiftUI 界面的两条单向通道。`state.json` 由引擎写、界面读；`commands/` 由界面写、引擎取。
+- `recorder.py`: 录音线程。听 → 切句 → 三道门 → 识别 → 落笔。注册本人声音也借它的麦克风。
+- `microphone.py`: 开哪一支麦克风，断了怎么发现，系统换麦跟不跟。CoreAudio 的设备属性经 ctypes 直读。
+- `capture.py`: 切句器。带时刻的声音块进，带开口时刻的整句出。
+- `speaker.py`: 实时声纹门。用 ECAPA-TDNN 判定一句话是不是本人；模型缺失或没有注册时一律放行。
+- `model_center.py`: 识别模型的下载、切换、删除，进度写进引擎状态。
 
-法则: 成员完整·一行一文件·父级链接·三道门顺序=便宜的先拦(时长→能量→声纹模型最后跑)。
+### 两个进程共用
+- `asr.py`: 识别的唯一入口。解析配置里的模型写法，按模型目录选 Whisper(MLX) 或 SenseVoice(ONNX)，不采用没听清的和念提示词的结果。
+- `transcribe_sensevoice.py`: SenseVoice-Small 的下载、就绪判定与识别。
+- `text_polish.py`: 识别结果的清洗。剪掉凭空写出的部分，再纠正错词与专名。
+- `day_note.py`: 当天笔记的行格式与唯一写入口，持有跨进程的笔记锁。外置盘离线时写备用笔记，接回后并回。
+- `settings.py`: 引擎正在使用的设置，即 `config.yaml` 在内存里的一份。关键词文本的解析与排版也在这里。
+- `config_store.py`: `config.yaml` 的唯一读写口。只替换指定的顶层项，注释原样保留；文件写坏了退回上次可用的一份。
+- `storage.py`: 落盘底座。文件放哪、原子写、跨进程锁、外置盘是否挂载。不认识业务格式。
+- `model_fetch.py`: 模型下载器与就绪判定。从本项目的 GitHub Release 断点续传，解压后就位。
+- `i18n.py`: 中英日文案，识别语言与 Whisper 提示词。界面语言与识别语言互不影响。
+
+### 离线进程
+- `batch_worker.py`: 命令行入口。转写录音、登记声纹、说话人改名与收起、校正录音时刻、下载分声模型。进度写进 `batch_state.json`。
+- `diarize/`: 离线转写的领域包。切人、认人、对时、合并、写回。
+
+### 菜单栏外壳
+- `menubar_shell.py`: rumps 外壳。引擎状态画成菜单，点击变成引擎的命令。`app_flavor: full` 时另开主窗口。
+- `main_window.py`: 菜单栏版的 Dock 主窗口。侧边栏与首页、历史、设置、关于四页。
+- `enroll_ui.py`: 声纹注册窗。须知页之后是朗读页。
+- `replace_ui.py`: 关键词编辑窗。
+- `settings_ui.py`: 参数窗。单张参数卡由 `make_param_card` 制作，主窗口的设置页也用它。
+- `ui_common.py`: 以上窗口的公共底座。模态窗基类、按钮回调桥、标签、前台策略计数。
+- `update_check.py`: 查 GitHub 上最新的正式版并比较版本号（含数值相等判定）。只查不装。
+- `auto_update.py`: 权限/App Translocation 预检、断点续传下载、SHA-256 与三关签名公证校验、双进程退出后原子替换与重启。
+- `ed25519.py`: 纯 Python RFC 8032 Ed25519 签名与验签底座，零第三方依赖。
+- `hot_patch.py`: 纯 Python 热更新补丁加载器（`sys.meta_path[0]` 内存验签加载 + 启动看门狗自动回滚）与运行时规则热更。
+- `release_policy.py`: 远程版本策略控制面，拉取并验签双端官网 `manifest.json`，裁决强更/推荐更新/热补丁并缓存离线强更指令。
+- `schema_guard.py`: 本地数据目录架构版本守卫，升级前自动备份迁移，阻断老版本写坏高架构数据。
+
+### Windows
+- `voicelog_win.py`: Windows 托盘版入口，自带一份采集、门控与写盘代码。已停止维护。
+- `transcribe_fw.py`: faster-whisper 的封装，只供 `voicelog_win.py` 使用。
+
+### 资源与说明
+- `assets/`: 图标原件。`logo_src.png` 是彩色母版，`menubar.png` 是菜单栏单色图，`icon.png` 供 Windows 托盘使用。
+- `config.example.yaml`: 配置模板。首次运行时复制成 `config.yaml`。
+- `requirements.txt`: 需要哪些 Python 包，各作什么用。
+- `constraints.txt`: 每个包的确切版本，含间接依赖。由 `requirements.txt` 引用。
+- `install.sh`: 从源码安装菜单栏版的脚本。
+- `README.md`: 从源码运行的说明。
+- `claude_prompt.md`: 手动整理一天笔记时用的提示词。
+
+从源码运行时，`config.yaml`、`models/`、`logs/` 生成在本目录，都不入库。
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

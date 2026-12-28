@@ -3,7 +3,7 @@ import SwiftUI
 /*
  * [INPUT]: 依赖 SwiftUI/AppKit、Color 令牌
  * [OUTPUT]: 对外提供 card()/clickable() 修饰器、BreathingDot、StatTile、ConfigRow
- * [POS]: mac/YanRang 复用组件层，承载 shadcn Card/状态点/统计块的原生等价物
+ * [POS]: 各页面共用的小组件：卡片底座、可点元素的手型与悬停反馈、状态点、统计块、配置行
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import AppKit
@@ -124,10 +124,10 @@ struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(value)
-                .font(.system(size: 38, weight: .semibold))
+                .font(.system(size: 40, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(accent ? Color.brand : Color.appFg)
-            Text(label).font(.system(size: 13)).foregroundStyle(Color.textTertiary)
+            Text(label).font(.system(size: 14)).foregroundStyle(Color.textTertiary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -135,20 +135,20 @@ struct StatTile: View {
     }
 }
 
-// 配置项状态：配好=绿勾 / 未配=红叉
+// 配置项状态：配好=绿勾 / 未配=红叉 / 还没读到(nil)=灰点，不替引擎下结论
 struct ConfigRow: View {
-    let ok: Bool
+    let ok: Bool?
     let label: String
     let detail: String
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.system(size: 15))
-                .foregroundStyle(ok ? Color.ok : Color.danger)
-            Text(label).font(.system(size: 14, weight: .medium))
-            Text(detail)
-                .font(.system(size: 14))
-                .foregroundStyle(ok ? Color.textSecondary : Color.danger)
+            Image(systemName: ok == nil ? "ellipsis.circle.fill" : ok == true ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .font(.system(size: 16))
+                .foregroundStyle(ok == nil ? Color.textTertiary : ok == true ? Color.ok : Color.danger)
+            Text(label).font(.system(size: 15, weight: .medium))
+            Text(ok == nil ? "读取中…" : detail)
+                .font(.system(size: 14.5))
+                .foregroundStyle(ok == false ? Color.danger : Color.textSecondary)
                 .lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
         }

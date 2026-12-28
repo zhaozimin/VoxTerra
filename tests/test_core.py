@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 标准库 unittest/mock/zipfile；被测纯逻辑模块 voicelog/{model_fetch,update_check,i18n}
-[OUTPUT]: 可执行测试套件——`python -m unittest tests.test_core`（或 `python tests/test_core.py`）
-[POS]: voicelog 的「行为锚点」。把不依赖音频/UI 的核心逻辑钉死，改代码先跑这里、绿了再打包，
-       终结「每改一处就重打包验证」的浪费。AppKit 相关用例在非 macOS 自动跳过。
+[INPUT]: 标准库 unittest/mock/zipfile；被测模块 voicelog 的 model_fetch / update_check / auto_update / i18n / settings_ui / ui_common
+[OUTPUT]: 可执行测试套件——覆盖版本比较、模型就绪判定、断点续传、更新包校验、三语文案齐全、参数取整、编辑快捷键
+[POS]: tests/ 里各个独立小模块的测试。用假的网络响应，不触网；AppKit 相关用例只在 macOS 上跑
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 import io
@@ -210,13 +209,13 @@ class TestDownloadModel(unittest.TestCase):
 class TestAutoUpdate(unittest.TestCase):
     def test_asset_url_mac(self):
         u = auto_update.asset_url("0.9.4", "mac")
-        self.assertEqual(u, "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-0.9.4.dmg")
+        self.assertEqual(u, "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-macOS.dmg")
         self.assertEqual(auto_update.asset_url("v0.9.4", "mac"), u)   # 容忍 v 前缀
 
     def test_asset_url_win(self):
         self.assertEqual(
             auto_update.asset_url("0.9.4", "win"),
-            "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4-win-beta/VoiceLog-0.9.4-Setup.exe")
+            "https://github.com/zhaozimin/VoxTerra/releases/download/v0.9.4/VoiceLog-Windows.exe")
 
     def test_app_bundle_root(self):
         self.assertEqual(
@@ -242,6 +241,21 @@ class TestI18nParity(unittest.TestCase):
             ks = set(d)
             self.assertEqual(ks, base,
                              f"{lang} 键不一致：缺={base - ks}，多={ks - base}")
+
+    def test_prompt_is_written_in_the_spoken_language_only(self):
+        for primary, terms, expected in (
+            ("zh", ["言壤", "Claude"], "以下是简体中文普通话的日常口语记录。其中可能夹杂English。 可能出现的词：言壤、Claude。"),
+            ("en", ["Obsidian", "Claude"],
+             "The following is a casual everyday spoken log in English. Possible terms: Obsidian, Claude."),
+        ):
+            with self.subTest(primary=primary):
+                i18n.set_language("ja" if primary == "zh" else "zh")        # 界面语言不该混进提示词
+                i18n.set_primary(primary)
+                i18n.set_secondary("en")
+                self.addCleanup(i18n.set_secondary, "")
+                self.addCleanup(i18n.set_primary, "")
+                self.assertEqual(i18n.prompt("", terms), expected)
+        self.assertEqual(i18n.prompt("自己写的", []), "The following is a casual everyday spoken log in English.")
 
     def test_app_name(self):
         i18n.set_language("zh"); self.assertEqual(i18n.t("app_name"), "言壤")
@@ -269,7 +283,7 @@ class TestI18nParity(unittest.TestCase):
 
 
 # ============================================================================
-#  关键词窗口 Cmd+V 粘贴(macOS + pyobjc 才跑,否则跳过)
+#  参数卡片与关键词窗口(macOS + pyobjc 才跑,否则跳过)
 # ============================================================================
 @unittest.skipUnless(sys.platform == "darwin", "settings_ui 经 ui_common 依赖 AppKit")
 class TestSettingsQuantize(unittest.TestCase):
@@ -287,26 +301,43 @@ class TestSettingsQuantize(unittest.TestCase):
         self.assertIsInstance(su._quantize(ms, 317), int)
         self.assertEqual(set(su.DEFAULTS), {p[0] for p in su.PARAMS})
 
+    def test_shown_value_is_the_real_value(self):
+        try:
+            import settings_ui as su
+        except Exception as e:
+            self.skipTest(f"pyobjc 不可用: {e}")
+        for spec in su.PARAMS:
+            low, high, step = spec[2:5]
+            for i in range(round((high - low) / step) + 1):
+                value = su._quantize(spec, low + i * step)
+                self.assertAlmostEqual(float(su._fmt(spec, value)), value, places=6, msg=spec[0])
+
 
 @unittest.skipUnless(sys.platform == "darwin", "AppKit 仅 macOS")
 class TestPasteKeyWindow(unittest.TestCase):
-    def test_cmd_v_pastes(self):
+    def test_cmd_v_reaches_the_focused_text_box(self):
+        """只查粘贴指令有没有送到有焦点的文本框；文本框换成替身，不碰系统剪贴板，那是跑测试的人正在用的。"""
         try:
-            from AppKit import (NSApplication, NSPasteboard, NSPasteboardTypeString, NSEvent,
-                                NSEventTypeKeyDown, NSEventModifierFlagCommand)
+            from AppKit import NSApplication, NSEvent, NSEventModifierFlagCommand, NSEventTypeKeyDown, NSTextView
             import replace_ui
         except Exception as e:
             self.skipTest(f"pyobjc 不可用: {e}")
+        pasted = []
+
+        class PasteProbe(NSTextView):
+            def paste_(self, sender):
+                pasted.append(True)
+
         NSApplication.sharedApplication()
-        pb = NSPasteboard.generalPasteboard(); pb.clearContents()
-        pb.setString_forType_("PASTE_OK", NSPasteboardTypeString)
         w = replace_ui.ReplaceWindow("orig\n")
-        w.win.makeFirstResponder_(w.tv)
+        probe = PasteProbe.alloc().initWithFrame_(((0, 0), (100, 20)))
+        w.win.contentView().addSubview_(probe)
+        self.assertTrue(w.win.makeFirstResponder_(probe))
         ev = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
             NSEventTypeKeyDown, (0, 0), NSEventModifierFlagCommand, 0,
             w.win.windowNumber(), None, "v", "v", False, 9)
         self.assertTrue(bool(w.win.performKeyEquivalent_(ev)))
-        self.assertIn("PASTE_OK", str(w.tv.string()))
+        self.assertEqual(pasted, [True])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 ; ============================================================================
-;  VoiceLog · Windows 安装包脚本 (Inno Setup) —— 已实装,经 GitHub Actions CI 构建发布(测试版)
-;  把 PyInstaller 产出的 dist\VoiceLog\ 打成单文件安装程序 VoiceLog-Windows.exe(固定名,含开机自启选项)。
-;  由 .github/workflows/build-windows.yml(标准)/build-windows-offline.yml(含模型离线版)调用。
+;  [INPUT]: 依赖 Inno Setup 6；VoiceLog-win.spec 产出的 dist\VoiceLog\
+;  [OUTPUT]: Output\VoiceLog-Windows.exe —— 单文件安装程序，文件名不带版本号，可选开机自启
+;  [POS]: Windows 构建的第二步，由 .github/workflows 的两个工作流调用
+;  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 ; ============================================================================
 ; 显示名「言壤」(开始菜单/控制面板/向导可见);安装目录/输出文件名/exe 名保持 ASCII(VoiceLog)。
 #define MyAppName "言壤"

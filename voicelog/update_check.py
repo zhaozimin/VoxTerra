@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 [INPUT]: 依赖标准库 urllib/json/re；GitHub Releases API
-[OUTPUT]: 对外提供 latest_version()/is_newer()/parse_version()/RELEASES_PAGE/REPO
-[POS]: 跨平台「更新提示」中枢，被 voicelog_menubar.py(mac) 与 voicelog_win.py(win) 在后台线程调用。
-       只查不装——给提示 + 跳下载页，零签名/重启风险。版本比较是纯函数，便于单测。
+[OUTPUT]: 对外提供 latest_version()/is_newer()/same_version()/parse_version()/RELEASES_PAGE/REPO
+[POS]: 查有没有新版，由 engine 与 voicelog_win 在后台线程里调用。只查不装，安装由 auto_update 或下载页完成。
+       版本比较是纯函数。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 
 设计哲学：更新检查器只能帮到「已装了它的版本」，所以越早上线越值钱。本模块只负责
@@ -26,13 +26,22 @@ def parse_version(v: str):
     return tuple(nums) if nums else (0,)
 
 
+def _pad_pair(a: str, b: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    va, vb = parse_version(a), parse_version(b)
+    n = max(len(va), len(vb))
+    return va + (0,) * (n - len(va)), vb + (0,) * (n - len(vb))
+
+
 def is_newer(latest: str, current: str) -> bool:
     """latest 是否严格新于 current（按数字元组比较，长度不齐补零）。"""
-    a, b = parse_version(latest), parse_version(current)
-    n = max(len(a), len(b))
-    a += (0,) * (n - len(a))
-    b += (0,) * (n - len(b))
+    a, b = _pad_pair(latest, current)
     return a > b
+
+
+def same_version(a: str, b: str) -> bool:
+    """两个版本号在数值上是否相等（如 '2.1' 与 'v2.1.0'）。"""
+    va, vb = _pad_pair(a, b)
+    return va == vb
 
 
 def latest_version(timeout: float = 8.0) -> str | None:

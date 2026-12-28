@@ -1,0 +1,18 @@
+{
+  "state": {
+    "running": true,
+    "pid": 4321,
+    "heartbeat": 1798412346.5,
+    "files": ["/收件夹/REC_20261225_100000.MP3"],
+    "stage": "transcribe",
+    "pct": 0.42,
+    "detail": "已写下 12 / 30 句"
+  },
+  "run": {
+    "detail": "已写入 1 天的笔记，共 30 句",
+    "warnings": ["REC_20261225_110000.MP3：文件打不开"],
+    "kept_sources": [{"source": "/收件夹/REC_20261225_110000.MP3", "reason": "文件打不开"}]
+  },
+  "speakers": [{"id": "me", "name": "我", "role": "self", "sample_count": 6}],
+  "enroll": {"live_error": ""}
+}

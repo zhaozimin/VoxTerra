@@ -1,8 +1,8 @@
 # ============================================================================
-#  VoiceLog · Windows 安装包 CI (脚手架)
-#  在 windows-latest 上构建 .exe 安装包。需要先完成 Windows 移植(见
-#  packaging/windows/PORT_PLAN.md)——在 spec/iss 真实落地前,本工作流只是跑道。
-#  触发:手动 / 推送到 windows-port 分支 / 打 vX.Y-win 标签(自动挂 Release)。
+#  [INPUT]: 依赖 windows-latest 运行器；packaging/windows 的依赖清单、spec 与 Inno Setup 脚本
+#  [OUTPUT]: VoiceLog-Windows.exe，作为构建产物保存；打 vX.Y-win 标签时另挂到 Release
+#  [POS]: Windows 安装包的构建流程。手动触发、推送 windows-port 分支、打 vX.Y-win 标签三种方式启动
+#  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 # ============================================================================
 name: Build Windows Installer
 

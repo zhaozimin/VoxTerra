@@ -1,0 +1,9 @@
+{
+  "vad_threshold": 0.6,
+  "min_speech_ms": 300,
+  "min_silence_ms": 700,
+  "min_rms_dbfs": -45,
+  "speaker_threshold": 0.35,
+  "speaker_min_verify_sec": 1.2,
+  "max_utterance_sec": 30
+}

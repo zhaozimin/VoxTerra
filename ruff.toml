@@ -1,0 +1,6 @@
+# 只查真错误：未定义与未使用的名字(F)、语法错误(E9)、容易写错的用法(B)。排版不在此列
+target-version = "py311"
+
+[lint]
+select = ["F", "E9", "B"]
+ignore = ["B905"]           # zip 不写 strict：多处有意以短的一方为准

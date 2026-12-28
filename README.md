@@ -6,8 +6,8 @@
 
 **本地实时语音日志**
 
-随身麦克风 → 本地 Whisper 实时转写 → Markdown 笔记<br>
-<sub>音频绝不写盘 · 文字永不上传 · 全本地 · 不联网 · 零成本</sub>
+随身麦克风 → 本机实时转写 → Markdown 笔记<br>
+<sub>实时的声音不写盘 · 文字不上传 · 识别全在本机 · 零成本</sub>
 
 <br>
 
@@ -19,7 +19,7 @@
 
 <br>
 
-[下载安装](#下载安装) · [特性](#特性) · [系统要求](#系统要求) · [配置](#配置) · [隐私](#隐私) · [从源码运行](#从源码运行) · [打包成 App](#打包成-app)
+[下载安装](#下载安装) · [特性](#特性) · [系统要求](#系统要求) · [配置](#配置) · [隐私](#隐私) · [从源码运行](#从源码运行) · [构建安装包](#构建安装包)
 
 </div>
 
@@ -27,8 +27,9 @@
 
 <div align="center">
 
-把一整天随口说的话，自动变成带时间戳的文字日志，落进你自己的文件夹（可接 Obsidian）。<br>
-全程在本机 Apple Silicon 上跑，不联网、不烧 API、零成本。常驻 macOS 菜单栏，安静工作。
+把一整天随口说的话，自动变成带时间的文字日志，落进你自己的文件夹（可接 Obsidian）。<br>
+录音笔里的录音也能导入，按说话人分开，并进同一天的笔记。<br>
+全程在本机 Apple 芯片上跑，不烧 API，零成本。
 
 </div>
 
@@ -37,23 +38,20 @@
 <div align="center">
 
 [![下载 macOS](https://img.shields.io/badge/下载_macOS-Apple_Silicon_·_DMG-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/zhaozimin/VoxTerra/releases/latest/download/VoiceLog-macOS.dmg)
-&nbsp;&nbsp;
-[![下载 Windows](https://img.shields.io/badge/下载_Windows-x64_·_Beta-2D2D2D?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/zhaozimin/VoxTerra/releases/latest/download/VoiceLog-Windows.exe)
 
-<sub>每个平台只发一个固定名文件，链接永远指向最新版 · [全部发布](https://github.com/zhaozimin/VoxTerra/releases) · [手动下载模型（离线用）](https://github.com/zhaozimin/VoxTerra/releases/tag/models)</sub>
+<sub>文件名固定，链接永远指向最新版 · [全部发布](https://github.com/zhaozimin/VoxTerra/releases) · [手动下载模型（离线用）](https://github.com/zhaozimin/VoxTerra/releases/tag/models)</sub>
 
 </div>
 
-| 平台 | 直连下载 | 说明 |
-|:--|:--|:--|
-| **macOS** <br><sub>Apple Silicon · 13+</sub> | [`VoiceLog-macOS.dmg`](https://github.com/zhaozimin/VoxTerra/releases/latest/download/VoiceLog-macOS.dmg) | **已通过 Apple 公证**。双击 → 拖进「应用程序」→ 启动后允许麦克风 → 常驻菜单栏（无 Dock）。开机自启到「系统设置 → 登录项」添加。 |
-| **Windows** <br><sub>x64 · Beta 实验版</sub> | [`VoiceLog-Windows.exe`](https://github.com/zhaozimin/VoxTerra/releases/latest/download/VoiceLog-Windows.exe) | 未签名，首次启动 SmartScreen 拦截时点「更多信息 → 仍要运行」。 |
+1. 双击 DMG，把「言壤」拖进「应用程序」。安装包**已通过 Apple 公证**。
+2. 打开后允许使用麦克风。
+3. 首页会引导两步：选一个存笔记的文件夹，下载一个识别模型。做完就开始记录。
 
 > [!TIP]
-> 首次启动需联网下载一次语音模型（约 1.5G），**从本仓库 GitHub Release 拉取，绕开 HuggingFace、国内可达**；之后全程离线即用。也可提前从 [`models`](https://github.com/zhaozimin/VoxTerra/releases/tag/models) 手动下载，放进应用的 `models` 目录。
+> 推荐的 Whisper Turbo 约 1.5 GB，轻量的 SenseVoice 约 160 MB。模型只下载一次，**从 GitHub Release 拉取，不经过 HuggingFace**，之后断网也能用。Whisper 也可以从 [`models`](https://github.com/zhaozimin/VoxTerra/releases/tag/models) 手动下载，解压后把里面的文件夹放进 `~/Library/Application Support/VoiceLog/models/`。
 
-> [!WARNING]
-> **Windows 是实验版**：开发者无 Windows 真机，仅 CI 构建、未经运行验证。介意稳定性请优先用 macOS 版，限制说明见 [`packaging/windows/PORT_PLAN.md`](packaging/windows/PORT_PLAN.md)。
+> [!NOTE]
+> Windows 版已停止维护，不再提供下载。
 
 ## 特性
 
@@ -62,13 +60,13 @@
 <td width="50%" valign="top">
 
 #### 全本地 / 零成本
-转写跑在本机 MLX 上，不调任何云端 API，断网照跑。
+转写跑在本机，不调任何云端 API，断网照跑。
 
 </td>
 <td width="50%" valign="top">
 
 #### 隐私优先
-音频转写完即丢、**从不写盘**；文字只进你的本地文件夹、**永不上传**。
+实时的声音只在内存里，转完即丢；文字只进你的本地文件夹。详见 [隐私](#隐私)。
 
 </td>
 </tr>
@@ -76,13 +74,27 @@
 <td width="50%" valign="top">
 
 #### 整句转写
-Silero VAD 按「一句话」切分，停顿即落字，日志干净有标点（非逐字流式）。
+按「一句话」切分，停顿即落字，日志干净有标点（非逐字流式）。
 
 </td>
 <td width="50%" valign="top">
 
-#### 菜单栏常驻
-无 Dock 图标、不抢前台。计数 / 暂停 / 打开笔记 / 切时区 / 改保存位置。
+#### 只记你本人
+用麦克风朗读 20 秒登记声音，之后自动忽略外放视频与旁人。
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+#### 离线工坊
+导入录音笔、U 盘或本机的录音文件，自动分出每个人说的话，与当天的实时记录对时后合并。给说话人起一次名，以后自动认出。
+
+</td>
+<td width="50%" valign="top">
+
+#### 两种识别模型
+Whisper 更准，中英混说首选；SenseVoice 更快。在「设置 → 模型下载」里切换。
 
 </td>
 </tr>
@@ -90,21 +102,27 @@ Silero VAD 按「一句话」切分，停顿即落字，日志干净有标点（
 <td width="50%" valign="top">
 
 #### 专名识别增强
-术语偏置（`initial_prompt`）+ 词边界纠错（`replace`）+ 幻觉过滤，治「Claude→Cloud」。
+把常用的专名写进「设置 → 关键词」，识别时更容易直接写对；还能指定「错词 = 正词」。
 
 </td>
 <td width="50%" valign="top">
 
-#### 时区随切
-全球飞，菜单栏点一下换时区，时间戳与「当天」立刻跟上。
+#### 掉盘不丢字
+笔记放在外置盘上、盘断开时，先写进本机的备用文件夹，接回后自动并回当天笔记。
 
 </td>
 </tr>
 <tr>
-<td colspan="2" valign="top">
+<td width="50%" valign="top">
 
-#### 掉盘不丢字
-输出目录在外置盘上、盘掉线时，自动回退内置盘，菜单栏橙点提示。
+#### 按日期翻看
+「历史」页用日历选日，也能搜索全部笔记。
+
+</td>
+<td width="50%" valign="top">
+
+#### 后台常驻
+菜单栏随时暂停与继续。可设开机自启，也可设启动时不显示窗口。
 
 </td>
 </tr>
@@ -112,67 +130,76 @@ Silero VAD 按「一句话」切分，停顿即落字，日志干净有标点（
 
 ## 系统要求
 
-- **Apple Silicon Mac**（M 系列）+ macOS
-- **Python ≥ 3.10** — 安装脚本会用 `uv` 自动准备一个 hermetic 3.12
-- **一支麦克风** — 任何输入设备都行
+- **Apple 芯片的 Mac**（M 系列），macOS 14 以上
+- **一支麦克风**，任何输入设备都行
+- 约 2.5 GB 磁盘空间：应用约 1 GB，推荐的识别模型约 1.5 GB
 
 ## 配置
 
-全部配置集中在 [`voicelog/config.yaml`](voicelog/config.example.yaml)，七行说清一切：
+日常设置都在应用的「设置」页。完整配置在 `~/Library/Application Support/VoiceLog/config.yaml`，可从「设置 → 配置文件」打开，改完几秒内生效。常用的几项：
 
 | 键 | 作用 |
 |:--|:--|
-| `vault_path` | 文字稿保存目录（菜单栏「保存位置」可随时改） |
-| `model` | 本地模型目录绝对路径（最稳），或 HF 仓库名（联网下载） |
-| `timezone` / `timezone_choices` | 时区与菜单栏候选（留空 = 跟随系统） |
-| `input_device` | 麦克风：`null` = 默认 / 编号 / 名字片段 |
-| `initial_prompt` | 术语偏置表（抬高专名先验，压繁体） |
-| `replace` | 精确纠错（ASCII 词按词边界，不误伤） |
-| `fallback_path` | 外置盘掉线时的内置回退目录 |
+| `vault_path` | 笔记保存在哪个文件夹 |
+| `model` | `auto` 使用在应用里下载的模型；也可填本地模型目录 |
+| `primary_language` · `secondary_language` | 主要说的语言，以及常夹杂的语言 |
+| `timezone` | 时区，决定每句话的时间与归到哪一天。留空跟随系统 |
+| `input_device` | 麦克风：`null` 跟随系统，或编号、名字片段 |
+| `terms` · `replace` | 关键词，以及「错词 = 正词」 |
+| `fallback_path` | 外置盘断开时的备用文件夹 |
+
+全部配置项与说明见 [`voicelog/config.example.yaml`](voicelog/config.example.yaml)。
 
 ## 隐私
 
-音频只在内存中转写、转完即弃，**不产生任何 `.wav`**；文字只写入你本地的笔记文件夹。唯一的联网，是首次下载模型权重，以及你主动点「检查更新」时。
+- **实时录音**：声音只在内存里，转成文字后立即丢弃，不写盘。
+- **登记声音**：朗读时录下的声音用完即删，只留下一串代表音色的数字。
+- **导入录音**：为每个说话人留几段 6 秒以内的试听片段，方便你认人起名，存在笔记旁的 `.meta/clips/`。
+- **文字**：只写进你选的文件夹，不上传。
+
+应用只在两种情况下联网：下载模型，以及你点「检查更新」。声纹门用的模型来自 HuggingFace，其余都来自 GitHub。
 
 > [!IMPORTANT]
 > **「夜间整理」是手动配方，不是内置功能。**
-> 笔记本就是纯 Markdown。你想用云端 Claude 把当天文字整理成日志 / 推文时，自己打开当天笔记、连同 [`voicelog/claude_prompt.md`](voicelog/claude_prompt.md) 贴给 Claude 即可。这一步**完全由你手动发起**——核心录音转写永远在本地、绝不自动上传。
+> 笔记就是纯 Markdown。你想用云端 Claude 把当天文字整理成日志或推文时，自己打开当天笔记，连同 [`voicelog/claude_prompt.md`](voicelog/claude_prompt.md) 贴给 Claude 即可。这一步**完全由你手动发起**。
 
 ## 从源码运行
 
-面向开发者。
+面向开发者。需要 Python 3.11 以上，推荐 3.12。
 
 ```bash
 git clone https://github.com/zhaozimin/VoxTerra.git
 cd VoxTerra
-cp voicelog/config.example.yaml voicelog/config.yaml   # 按需改配置
 bash voicelog/install.sh
 ```
 
-装完两步手动收尾：
+装好的是菜单栏版。脚本最后会提示剩下的两步：允许使用麦克风，启用开机自启。详见 [`voicelog/README.md`](voicelog/README.md)。
 
-1. **授予麦克风权限** — 前台跑一次主程序，在系统弹窗里允许。
-2. **启用后台自启** — `launchctl load` 装载守护进程。
-
-详见 [`voicelog/README.md`](voicelog/README.md)。
-
-<details>
-<summary><b>自己打安装包</b></summary>
-
-<br>
+SwiftUI 界面用源码里的引擎运行：
 
 ```bash
-bash packaging/macos/build.sh      # 打包（需 Developer ID 证书）
-bash packaging/macos/notarize.sh   # 公证（需 Apple ID 专用密码）
+bash mac/bundle.sh
+VOICELOG_PYTHON=~/voicelog-venv/bin/python \
+VOICELOG_ENGINE="$PWD/voicelog/voicelog_menubar.py" \
+  mac/YanRang.app/Contents/MacOS/YanRang
 ```
 
-</details>
+改完代码先跑测试，它们不开麦克风，也不碰你的真实数据：
 
-## 打包成 App
+```bash
+~/voicelog-venv/bin/python -m unittest discover -s tests
+swift test --package-path mac
+```
 
-`.app` 双击即用：**PyInstaller 打包 + Developer ID 签名 + Apple 公证 → `.dmg`**。
+## 构建安装包
 
-配置、日志、声纹落在 `~/Library/Application Support/VoiceLog`（bundle 只读、签名安全）。脚本见 [`packaging/macos/`](packaging/macos)，Windows 移植蓝图见 [`packaging/windows/PORT_PLAN.md`](packaging/windows/PORT_PLAN.md)。
+```bash
+~/voicelog-venv/bin/python -m pip install pyinstaller
+bash packaging/macos/build.sh      # 打包、签名、制作 DMG（需要 Developer ID 证书）
+bash packaging/macos/notarize.sh   # 公证（需要 Apple ID 的 App 专用密码）
+```
+
+没有证书时用 `DEV_ID=- bash packaging/macos/build.sh`，产物只能在本机运行。仓库的结构与模块分工见 [`CLAUDE.md`](CLAUDE.md)。
 
 ## License
 
@@ -182,7 +209,7 @@ bash packaging/macos/notarize.sh   # 公证（需 Apple ID 专用密码）
 
 <br>
 
-<sub>**技术栈** — Apple Silicon · MLX · mlx-whisper large-v3 · Silero VAD · SpeechBrain ECAPA 声纹 · Python 3.12 · SwiftUI</sub>
+<sub>**技术栈** — Apple Silicon · MLX · mlx-whisper · SenseVoice · Silero VAD · SpeechBrain ECAPA · Pyannote 3.0 · CAM++ · Python 3.12 · SwiftUI</sub>
 
 <br>
 

@@ -1,32 +1,18 @@
 #!/bin/bash
-# 言壤 SwiftUI：SPM 编译 → 组装可运行的 .app bundle（无需 Xcode GUI）
-set -e
-cd "$(dirname "$0")"
-CONFIG=${1:-debug}
+# ============================================================================
+#  [INPUT]: 依赖 ../packaging/macos/common.sh 的 embed_swift 与版本号、VoiceLog.icns
+#  [OUTPUT]: mac/YanRang.app，只有界面、没有内嵌引擎；用法 bundle.sh [debug|release]
+#  [POS]: 开发时看界面用。引擎取自环境变量 VOICELOG_PYTHON 与 VOICELOG_ENGINE；成品由 packaging/macos/build.sh 构建
+#  [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+# ============================================================================
+set -euo pipefail
+source "$(dirname "$0")/../packaging/macos/common.sh"
+BUNDLE="$PROJ/mac/YanRang.app"
 
-echo "==> swift build ($CONFIG)"
-swift build -c "$CONFIG"
-
-APP="YanRang.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp ".build/$CONFIG/YanRang" "$APP/Contents/MacOS/YanRang"
-
-# 动态库嵌入（type:.dynamic 编译产物；含 AppKit 符号，预览不需再弱链接）
-mkdir -p "$APP/Contents/Frameworks"
-DYLIB=$(find ".build/$CONFIG" -name "YanRangUI.dylib" -o -name "libYanRangUI.dylib" 2>/dev/null | head -1)
-if [ -n "$DYLIB" ]; then
-    cp "$DYLIB" "$APP/Contents/Frameworks/"
-    # 把 dylib 的 install name 改为 @rpath，让可执行文件通过 rpath 找到它
-    install_name_tool -id "@rpath/$(basename $DYLIB)" "$APP/Contents/Frameworks/$(basename $DYLIB)"
-    install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/YanRang" 2>/dev/null || true
-fi
-# 品牌 PNG 平铺进 Contents/Resources —— 运行期唯一真相源(Bundle.main)。不走 SPM 资源包/Bundle.module(分发即崩)。
-cp Sources/YanRang/Resources/*.png "$APP/Contents/Resources/"
-# Dock/Finder 应用图标:嵌入打包期生成的 .icns(CFBundleIconFile=AppIcon)
-cp ../packaging/macos/VoiceLog.icns "$APP/Contents/Resources/AppIcon.icns"
-
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+rm -rf "$BUNDLE"
+embed_swift "$BUNDLE" "${1:-debug}" "$PROJ/mac/.build"
+cp "$PACKAGING/VoiceLog.icns" "$BUNDLE/Contents/Resources/AppIcon.icns"
+cat > "$BUNDLE/Contents/Info.plist" <<EOF_PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -37,15 +23,17 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>YanRang</string>
   <key>CFBundleIdentifier</key><string>com.zhaozimin.voicelog.swift</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.2</string>
-  <key>CFBundleVersion</key><string>1.2</string>
+  <key>CFBundleShortVersionString</key><string>$VER</string>
+  <key>CFBundleVersion</key><string>$VER</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <!-- 常驻菜单栏前端：退出 App Nap，闲置后首次点击不再卡顿(图标/窗口即时响应) -->
+  <key>NSMicrophoneUsageDescription</key><string>言壤用麦克风把你说的话实时转成文字、录入你的声纹；声音只在这台电脑上处理。</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>言壤要读取录音笔或 U 盘里的录音，或把笔记存到外接磁盘。</string>
+  <!-- 常驻菜单栏：退出 App Nap，闲置后点击立即有反应 -->
   <key>NSAppSleepDisabled</key><true/>
 </dict>
 </plist>
-PLIST
-
-echo "==> bundled $APP"
+EOF_PLIST
+codesign --force --deep -s - "$BUNDLE"
+echo "==> $BUNDLE"
