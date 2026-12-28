@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import random
 import sys
 import tempfile
 import types
@@ -196,6 +197,65 @@ class TestLiveAnchorAndOverlapMerge(unittest.TestCase):
         self.assertIn("赞成，不然 GPU 冲突会掉帧", texts)
         self.assertIn("刚才在书桌前想到一个新标题", texts)
         self.assertEqual(texts.count("这个方案必须把实时和离线拆开"), 1)
+
+
+    def test_small_talk_never_locks_the_clock(self):
+        """白天录音与晚上的实时记录毫不重叠，只有「好的」「没问题」之类口头语相同：不许据此改时间。"""
+        rng = random.Random(7)
+        phrases = ["好的没问题", "我看看再说", "可以可以", "差不多就这样", "明天再说吧", "先吃饭吧", "你先看一下", "我知道了"]
+        start = _bj_epoch(2026, 12, 25, 9, 0, 0)
+        offline = [
+            OfflineTurn(f"o{i}", "f", r := rng.uniform(0, 28800), r + 3, start + r, "me", "我", rng.choice(phrases), is_self=True)
+            for i in range(200)
+        ]
+        live = [
+            LiveLine(f"l{i}", "2026-12-25", start + rng.uniform(-2, 1) * 86400, False, None, rng.choice(phrases), "")
+            for i in range(300)
+        ]
+        self.assertFalse(align_with_live_anchors(offline, live, start).locked)
+
+    def _merge(self, live: list[tuple[int, str]], offline: list[tuple[int, str, str]]) -> list[tuple[str, str]]:
+        base = _bj_epoch(2026, 12, 25, 14, 0, 0)
+        lines = [LiveLine(f"l{i}", "2026-12-25", base + t, False, None, text, "") for i, (t, text) in enumerate(live)]
+        turns = [
+            OfflineTurn(f"o{i}", "f", t, t + 3, base + t, sid, "我" if sid == "me" else "说话人 A", text, is_self=sid == "me")
+            for i, (t, sid, text) in enumerate(offline)
+        ]
+        return [(e.source, e.text) for e in merge_live_and_offline(lines, turns)[0]]
+
+    def test_different_sentence_cuts_leave_no_duplicates(self):
+        self.assertEqual(
+            self._merge([(10, "今天我们先把方案过一遍，然后再讨论预算，最后确定时间。")],
+                        [(5, "me", "今天我们先把方案过一遍"), (9, "me", "然后再讨论预算"), (13, "me", "最后确定时间")]),
+            [("merged", "今天我们先把方案过一遍"), ("offline", "然后再讨论预算"), ("offline", "最后确定时间")],
+        )
+        self.assertEqual(
+            self._merge([(10, "今天我们先把方案过一遍"), (11, "然后再讨论预算")], [(5, "me", "今天我们先把方案过一遍，然后再讨论预算")]),
+            [("merged", "今天我们先把方案过一遍，然后再讨论预算")],
+        )
+
+    def test_part_missed_offline_is_filled_from_the_live_line(self):
+        self.assertEqual(
+            self._merge([(10, "今天我们先把方案过一遍然后再讨论预算最后确定时间")],
+                        [(5, "me", "今天我们先把方案过一遍"), (13, "me", "最后确定时间")]),
+            [("offline", "今天我们先把方案过一遍"), ("live", "然后再讨论预算"), ("offline", "最后确定时间")],
+        )
+
+    def test_other_wording_of_the_same_sentence_is_not_a_missing_part(self):
+        self.assertEqual(
+            self._merge([(10, "明天下午三点去找老王聊一下合作的事情")], [(5, "me", "明天下午三点去照老汪了一下合作的事情")]),
+            [("merged", "明天下午三点去照老汪了一下合作的事情")],
+        )
+
+    def test_what_others_said_never_replaces_my_line(self):
+        self.assertEqual(
+            self._merge([(10, "明天下午三点见")], [(12, "cluster:A", "明天下午三点见")]),
+            [("live", "明天下午三点见"), ("offline", "明天下午三点见")],
+        )
+
+    def test_shared_opening_words_do_not_swallow_a_sentence(self):
+        merged = self._merge([(10, "我觉得这个方案不行")], [(40, "me", "我觉得今天挺累的")])
+        self.assertEqual(merged, [("live", "我觉得这个方案不行"), ("offline", "我觉得今天挺累的")])
 
 
 class TestVoiceprintDBAndClustering(unittest.TestCase):

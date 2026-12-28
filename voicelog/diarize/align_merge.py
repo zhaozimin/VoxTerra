@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-[INPUT]: 依赖标准库 datetime/zoneinfo/re/difflib/math/statistics；读取现有工作日志行与离线识别句段
+[INPUT]: 依赖标准库 bisect/datetime/zoneinfo/re/difflib/statistics；依赖上级 day_note 的 LOG_LINE_RE 行格式；读取现有工作日志行与离线识别句段
 [OUTPUT]: 对外提供 LiveLine / OfflineTurn / AnchorCalibration / MergedEntry / MergeStats、
-          parse_live_lines / align_with_live_anchors / merge_live_and_offline
+          parse_live_line / parse_live_lines / align_with_live_anchors / merge_live_and_offline
 [POS]: voicelog/diarize 的「实时锚点时钟锁定 + 重叠区间智能融合」核心引擎。
-       解决白天实时言壤与夜间离线 MP3/MP4 重叠的两大难题：① 用白天 NTP 精确日志反向锁死录音笔真实北京时间；
-       ② 重叠区间不丢他人、不丢机主、不双份重复，支持 1对多 / 多对1 切句粒度差异对齐。
+       解决白天实时言壤与夜间离线 MP3/MP4 重叠的两大难题：① 用白天 NTP 精确日志反向锁死录音笔真实北京时间，
+       证据只认全场唯一的句子，且必须明显强过次优解；② 重叠区间不丢他人、不丢机主、不双份重复，支持 1对多 / 多对1 切句粒度差异对齐。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import difflib
-import math
 import re
 import statistics
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from zoneinfo import ZoneInfo
+
+_VOICELOG_DIR = str(Path(__file__).resolve().parent.parent)
+if _VOICELOG_DIR not in sys.path:
+    sys.path.insert(0, _VOICELOG_DIR)
+from day_note import LOG_LINE_RE  # noqa: E402
 
 BJ_TZ_NAME = "Asia/Shanghai"
 
-# 兼容两代工作日志行格式：
-#   旧实时行：- **14:15** 今天先理清方案。
-#   新合并行：- **14:15:08** [我] 今天先理清方案。
-_LOG_LINE_RE = re.compile(
-    r"^- \*\*(\d{1,2}):(\d{2})(?::(\d{2}))?\*\*\s*(?:\[([^\]]+)\]\s*)?(.*)$"
-)
 _NORM_STRIP_RE = re.compile(r"[^\u3400-\u4dbf\u4e00-\u9fffa-z0-9]+", re.I)
 
 SELF_LABEL = "我"
@@ -144,6 +145,31 @@ def text_similarity(a: str, b: str) -> tuple[float, float]:
     return max(seq, jaccard), max(containment, seq)
 
 
+def parse_live_line(raw: str, date_key: str, tz: ZoneInfo, line_id: str) -> LiveLine | None:
+    """单行笔记 → LiveLine；不是记录行、没有内容或时刻不合法时返回 None。"""
+    m = LOG_LINE_RE.match(raw.strip())
+    if not m:
+        return None
+    hh, mm, ss, speaker, body = m.groups()
+    if not (body or "").strip():
+        return None
+    try:
+        day = dt.date.fromisoformat(date_key)
+        # 「时:分」没有秒级信息，取该分钟中点，误差对称在 ±30 秒
+        when = dt.datetime(day.year, day.month, day.day, int(hh), int(mm), int(ss) if ss else 30, tzinfo=tz)
+    except ValueError:
+        return None
+    return LiveLine(
+        id=line_id,
+        date_key=date_key,
+        epoch=when.timestamp(),
+        has_seconds=ss is not None,
+        speaker=speaker.strip() if speaker else None,
+        text=body.strip(),
+        raw_line=raw.strip(),
+    )
+
+
 def parse_live_lines(
     md_text: str,
     date_key: str,
@@ -151,39 +177,10 @@ def parse_live_lines(
 ) -> list[LiveLine]:
     """解析某自然日工作日志中的现有记录行（兼容 HH:MM 实时行与 HH:MM:SS 合并行）。"""
     tz = ZoneInfo(tz_name or BJ_TZ_NAME)
-    try:
-        y, mo, day = (int(x) for x in date_key.split("-"))
-    except ValueError:
-        return []
-
-    out: list[LiveLine] = []
-    for idx, raw in enumerate(md_text.splitlines()):
-        s = raw.strip()
-        m = _LOG_LINE_RE.match(s)
-        if not m:
-            continue
-        hh, mm, ss_str, spk, body = m.groups()
-        body = (body or "").strip()
-        if not body:
-            continue
-        has_sec = ss_str is not None
-        ss = int(ss_str) if has_sec else 30  # HH:MM 无秒级信息时取该分钟中点，对称误差 ±30s
-        try:
-            ts = dt.datetime(y, mo, day, int(hh), int(mm), ss, tzinfo=tz).timestamp()
-        except ValueError:
-            continue
-        out.append(
-            LiveLine(
-                id=f"live-{date_key}-{idx}",
-                date_key=date_key,
-                epoch=ts,
-                has_seconds=has_sec,
-                speaker=spk.strip() if spk else None,
-                text=body,
-                raw_line=s,
-            )
-        )
-    return out
+    parsed = (
+        parse_live_line(raw, date_key, tz, f"live-{date_key}-{i}") for i, raw in enumerate(md_text.splitlines())
+    )
+    return [ln for ln in parsed if ln is not None]
 
 
 def align_with_live_anchors(
@@ -194,9 +191,15 @@ def align_with_live_anchors(
     tolerance_sec: float = 95.0,
     min_inliers: int = 3,
     min_chars: int = 5,
+    min_uniqueness: float = 0.12,
+    min_dominance: float = 2.0,
 ) -> AnchorCalibration:
     """用白天实时言壤 NTP 时间戳通过 1D-RANSAC 反向锁死离线录音笔的绝对真实北京时间。
-    能纠正分钟级误差、8 小时时区错偏甚至录音笔重置到 2020 年的极端时钟漂移。"""
+    能纠正分钟级误差、8 小时时区错偏甚至录音笔重置到 2020 年的极端时钟漂移。
+
+    「好的」「我看看」这类口头语一天出现几十次，任意平移都能凑出几对。两道闸挡住凑巧：
+      · 唯一性：一句话在别的时段也有差不多像的实时行(相似度差不足 min_uniqueness)，就不当锚点；
+      · 压倒性：最优平移的证据权重须达到次优平移的 min_dominance 倍，否则沿用文件自带时间。"""
     live_self = [
         ln for ln in live_lines
         if (ln.speaker is None or ln.speaker == SELF_LABEL) and len(normalize_text(ln.text)) >= min_chars
@@ -220,7 +223,7 @@ def align_with_live_anchors(
         bt = _bigrams(nt)
         if not bt:
             continue
-        best: AnchorMatch | None = None
+        scored: list[AnchorMatch] = []
         for ln, nl, bl in live_norm:
             if not bl:
                 continue
@@ -236,18 +239,24 @@ def align_with_live_anchors(
             score = max(sim, contain * 0.90 if min_len >= 8 else sim)
             if score < thresh:
                 continue
-            implied = ln.epoch - (initial_start_epoch + turn.rel_start)
-            cand = AnchorMatch(
-                offline_id=turn.id,
-                live_id=ln.id,
-                rel_start=turn.rel_start,
-                live_epoch=ln.epoch,
-                implied_offset_sec=implied,
-                similarity=round(score, 4),
+            scored.append(
+                AnchorMatch(
+                    offline_id=turn.id,
+                    live_id=ln.id,
+                    rel_start=turn.rel_start,
+                    live_epoch=ln.epoch,
+                    implied_offset_sec=ln.epoch - (initial_start_epoch + turn.rel_start),
+                    similarity=round(score, 4),
+                )
             )
-            if best is None or cand.similarity > best.similarity:
-                best = cand
-        if best is not None:
+        if not scored:
+            continue
+        best = max(scored, key=lambda m: m.similarity)
+        rival = max(
+            (m.similarity for m in scored if abs(m.live_epoch - best.live_epoch) > tolerance_sec),
+            default=0.0,
+        )
+        if best.similarity - rival >= min_uniqueness:
             candidates.append(best)
 
     if len(candidates) < 2:
@@ -257,23 +266,22 @@ def align_with_live_anchors(
             reason=f"文本锚点候选仅 {len(candidates)} 条，不足以锁定偏移",
         )
 
-    # 2. 1D-RANSAC 共识簇搜索：找内点权重和最大的平移量 offset_sec
-    best_inliers: list[AnchorMatch] = []
-    best_weight = -1.0
-    for seed in candidates:
-        c0 = seed.implied_offset_sec
-        inliers = [c for c in candidates if abs(c.implied_offset_sec - c0) <= tolerance_sec]
+    # 2. 1D-RANSAC 共识簇搜索：找内点权重和最大的平移量 offset_sec，并留意离它足够远的次优平移
+    candidates.sort(key=lambda m: m.implied_offset_sec)
+    offsets = [c.implied_offset_sec for c in candidates]
+    clusters: list[tuple[float, float, list[AnchorMatch]]] = []
+    for c0 in offsets:
+        lo = bisect.bisect_left(offsets, c0 - tolerance_sec)
+        hi = bisect.bisect_right(offsets, c0 + tolerance_sec)
         # 同一 live_id 只记一次最高分，防止重复套话刷票
         dedup: dict[str, AnchorMatch] = {}
-        for m in inliers:
+        for m in candidates[lo:hi]:
             prev = dedup.get(m.live_id)
             if prev is None or m.similarity > prev.similarity:
                 dedup[m.live_id] = m
-        uniq = list(dedup.values())
-        weight = sum(m.similarity for m in uniq)
-        if weight > best_weight:
-            best_weight = weight
-            best_inliers = uniq
+        clusters.append((sum(m.similarity for m in dedup.values()), c0, list(dedup.values())))
+    best_weight, best_c0, best_inliers = max(clusters, key=lambda c: c[0])
+    rival_weight = max((w for w, c0, _ in clusters if abs(c0 - best_c0) > 2 * tolerance_sec), default=0.0)
 
     best_inliers.sort(key=lambda m: m.rel_start)
     span_sec = (best_inliers[-1].rel_start - best_inliers[0].rel_start) if len(best_inliers) >= 2 else 0.0
@@ -289,6 +297,15 @@ def align_with_live_anchors(
             inlier_count=len(best_inliers),
             anchors=best_inliers,
             reason=f"共识锚点仅 {len(best_inliers)} 条(< {min_inliers})，沿用元数据时间",
+        )
+
+    if best_weight < min_dominance * rival_weight:
+        return AnchorCalibration(
+            locked=False,
+            offset_sec=0.0,
+            inlier_count=len(best_inliers),
+            anchors=best_inliers,
+            reason="锚点证据不足以排除巧合，沿用元数据时间",
         )
 
     offset_sec = float(statistics.median(m.implied_offset_sec for m in best_inliers))
@@ -328,159 +345,152 @@ def align_with_live_anchors(
     )
 
 
+_WORD_RE = re.compile(r"[A-Za-z0-9]+|[^\W_]")     # 汉字按字、外文按词
+
+
+def _words(text: str) -> list[str]:
+    return [w.lower() for w in _WORD_RE.findall(text or "")]
+
+
+class _Track:
+    """离线全部句段首尾相接成一条词流，按相邻两词建索引，供实时行快速定位「离线在哪说过这些」。"""
+
+    def __init__(self, turns: list[OfflineTurn]) -> None:
+        self.is_self = [t.is_self for t in turns]
+        self.owner: list[int] = []                      # 第几个词 → 属于哪句
+        self.starts = [0]                               # 第几句 → 从第几个词开始
+        self.mine = [0]                                 # 前若干个词里有多少出自机主
+        self.words: list[str] = []
+        for j, t in enumerate(turns):
+            for w in _words(t.text):
+                self.words.append(w)
+                self.owner.append(j)
+                self.mine.append(self.mine[-1] + (1 if t.is_self else 0))
+            self.starts.append(len(self.words))
+        self.at: dict[tuple[str, str], list[int]] = {}
+        for i, pair in enumerate(zip(self.words, self.words[1:])):
+            self.at.setdefault(pair, []).append(i)
+
+    def chain(self, line: list[str], lo: int, hi: int) -> list[tuple[int, int]]:
+        """line 与词流 [lo, hi) 之间次序一致、落点连贯的「相邻两词」匹配链 [(line 下标, 词流下标)]。
+        「我们」「这个」到处都有：孤零零跳到远处的匹配，跳跃的扣分大于它的得分，进不了链。"""
+        hits: list[tuple[int, int]] = []
+        for k, pair in enumerate(zip(line, line[1:])):
+            spots = self.at.get(pair, ())
+            hits.extend((k, p) for p in spots[bisect.bisect_left(spots, lo):bisect.bisect_left(spots, hi - 1)])
+        scores: list[float] = []
+        back: list[int] = []
+        for k, p in hits:
+            best, prev = 0.0, -1
+            for h, (k0, p0) in enumerate(hits[:len(scores)]):
+                if k0 < k and p0 < p:
+                    s = scores[h] - min(3.0, 0.05 * abs((k - k0) - (p - p0)))
+                    if s > best:
+                        best, prev = s, h
+            scores.append(best + (1.0 if self.is_self[self.owner[p]] else 0.8))
+            back.append(prev)
+        out: list[tuple[int, int]] = []
+        i = max(range(len(hits)), key=scores.__getitem__, default=-1)
+        while i >= 0:
+            out.append(hits[i])
+            i = back[i]
+        return out[::-1]
+
+
+def _unheard(text: str, track: _Track, near: range, offs: list[OfflineTurn]) -> tuple[str, int | None]:
+    """一条机主实时行里离线没有的部分，以及离线里说同一件事的那句(下标)。
+    离线完全没有这句话时返回 (原文, None)；离线全都有时返回 ("", 下标)。"""
+    line = _words(text)
+    if len(line) >= 3:
+        links = track.chain(line, track.starts[near.start], track.starts[near.stop])
+        own = [track.owner[p] for _, p in links if track.is_self[track.owner[p]]]
+        if own:
+            # 链上相邻两点之间：实时有而离线没有对应篇幅的，是离线漏录；篇幅相当的，只是用字识别不同
+            gaps = [
+                (k0 + 2, k, track.mine[p] - track.mine[min(p, p0 + 2)])
+                for (k0, p0), (k, p) in zip(links, links[1:])
+            ]
+            # 首尾两端只有一侧对得上，那一侧的离线内容可能是另一句话：还要有几个字相同才算用字不同
+            (head, first), (tail, last) = links[0], links[-1]
+            before = track.words[track.starts[track.owner[first]]:first]
+            after = track.words[last + 2:track.starts[track.owner[last + 1] + 1]]
+            for a, b, there in ((0, head, before[-2 * head:]), (tail + 2, len(line), after[:2 * len(line)])):
+                same = difflib.SequenceMatcher(None, line[a:b], there, autojunk=False).get_matching_blocks()
+                gaps.append((a, b, len(there) if sum(m.size for m in same) >= 0.25 * (b - a) else 0))
+            missing = sorted((a, b) for a, b, room in gaps if b - a >= 3 and room < 0.6 * (b - a))
+            heard = len(line) - 1 - sum(b - a for a, b in missing)
+            # 只有「我觉得」「然后我们」这样三四个字对得上时，不足以证明说的是同一件事，不拿它拆句
+            if len(links) >= max(4 if missing else 2, 0.35 * heard):
+                return _cut(text, missing), max(set(own), key=own.count)
+    # 极短的话，或用字差异大到连不成链：整句比一次
+    whole = normalize_text(text)
+    scored = [(text_similarity(whole, offs[j].text)[0], j) for j in near if offs[j].is_self]
+    sim, j = max(scored, default=(0.0, -1))
+    if sim >= 0.48 and len(normalize_text(offs[j].text)) >= 0.6 * len(whole):
+        return "", j
+    return text, None
+
+
+def _cut(text: str, spans: list[tuple[int, int]]) -> str:
+    """按词下标取出原文片段，连同其后标点；多段之间用省略号相连，表示中间的内容在离线句段里。"""
+    at = [m.span() for m in _WORD_RE.finditer(text)]
+    parts = [text[at[a][0]:at[b][0] if b < len(at) else len(text)].strip() for a, b in spans]
+    return "…".join(p for p in parts if p)
+
+
 def merge_live_and_offline(
     live_lines: list[LiveLine],
     offline_turns: list[OfflineTurn],
     *,
     window_sec: float = 90.0,
 ) -> tuple[list[MergedEntry], MergeStats]:
-    """智能融合白天实时行与夜间离线句段（单文件合并 D3 方案）：
-    - 非机主离线句段(他人) 100% 保留，绝不与实时行去重；
-    - 机主离线句段在 ±window_sec 内与实时行做 1:1 / 1:N / N:1 文本重叠对齐：
-        * 重叠时合为唯一条目（优先更完整的文本 + 精确离线秒级时间戳），被折叠实时行记录在 shadowed_live_ids；
-        * 未重叠的实时行（离线漏录/未戴录音笔时段）100% 保留；
-        * 未重叠的离线机主句段（离开电脑/实时麦漏录）100% 补全。
-    """
-    live_sorted = sorted(live_lines, key=lambda x: x.epoch)
-    off_sorted = sorted(offline_turns, key=lambda x: x.abs_epoch)
+    """智能融合白天实时行与夜间离线句段：
+    - 离线句段全部原样保留，时间精确到秒；他人句段绝不与实时行去重；
+    - 机主实时行与 ±window_sec 内的离线词流对齐：离线已有的部分不再重复，离线漏录的部分留在原来的时刻，
+      离线整句都没有(未戴录音笔的时段)时整行保留。两边切句粒度不同(1 对多、多对 1)不影响对齐。"""
+    lives = sorted(live_lines, key=lambda x: x.epoch)
+    offs = sorted(offline_turns, key=lambda x: x.abs_epoch)
+    epochs = [t.abs_epoch for t in offs]
+    track = _Track(offs)
 
-    # 记录每条 live 行被哪条 offline_self 认领，以及每条 offline_self 认领了哪些 live 行
-    claimed_live: set[str] = set()
-    off_to_lives: dict[str, list[LiveLine]] = {}
-
-    # 1. 对每条离线机主句段，在时间窗内搜索重叠实时行（允许 1 条离线句吸收多条碎实时行）
-    for turn in off_sorted:
-        if not turn.is_self:
-            continue
-        tn = normalize_text(turn.text)
-        if not tn:
-            continue
-        matched: list[LiveLine] = []
-        for ln in live_sorted:
-            if ln.id in claimed_live:
-                continue
-            if ln.speaker is not None and ln.speaker != SELF_LABEL:
-                continue
-            if abs(ln.epoch - turn.abs_epoch) > window_sec:
-                continue
-            sim, contain = text_similarity(tn, ln.text)
-            ln_norm = normalize_text(ln.text)
-            if not ln_norm:
-                continue
-            # 短实时片段(如 4-8 字)被较长离线句整段吸收，或两句高度相似
-            if sim >= 0.48 or (contain >= 0.65 and min(len(tn), len(ln_norm)) >= 4):
-                matched.append(ln)
-
-        # 额外检查：多条连续实时行拼接后是否覆盖本离线句（1 离线 vs 多实时切碎场景）
-        if not matched:
-            win_cands = [
-                ln for ln in live_sorted
-                if ln.id not in claimed_live
-                and (ln.speaker is None or ln.speaker == SELF_LABEL)
-                and abs(ln.epoch - turn.abs_epoch) <= window_sec
-            ]
-            if len(win_cands) >= 2:
-                joined = "".join(ln.text for ln in win_cands)
-                sim_j, contain_j = text_similarity(tn, joined)
-                if sim_j >= 0.55 or contain_j >= 0.72:
-                    # 仅认领真正贡献字符的候选实时行
-                    contrib = [
-                        ln for ln in win_cands
-                        if text_similarity(tn, ln.text)[1] >= 0.45
-                    ]
-                    matched.extend(contrib)
-
-        if matched:
-            for ln in matched:
-                claimed_live.add(ln.id)
-            off_to_lives[turn.id] = matched
-
-    # 2. 反向处理 N:1（多条短离线机主句对应 1 条长实时行）：检查剩余未认领实时行
-    extra_shadowed_by_off: dict[str, list[LiveLine]] = {}
-    for ln in live_sorted:
-        if ln.id in claimed_live:
-            continue
-        if ln.speaker is not None and ln.speaker != SELF_LABEL:
-            continue
-        ln_norm = normalize_text(ln.text)
-        if len(ln_norm) < 8:
-            continue
-        near_offs = [
-            t for t in off_sorted
-            if t.is_self and t.id not in off_to_lives and abs(t.abs_epoch - ln.epoch) <= window_sec
-        ]
-        if len(near_offs) >= 2:
-            joined_off = "".join(t.text for t in near_offs)
-            sim_o, contain_o = text_similarity(ln_norm, joined_off)
-            if sim_o >= 0.55 or contain_o >= 0.72:
-                claimed_live.add(ln.id)
-                # 挂到第一条离线句作为审计证据
-                extra_shadowed_by_off.setdefault(near_offs[0].id, []).append(ln)
-
-    # 3. 合成统一时间轴条目
     merged: list[MergedEntry] = []
-    overlap_merged = 0
-    offline_self_added = 0
-    offline_other_added = 0
-
-    for turn in off_sorted:
-        lives = off_to_lives.get(turn.id, []) + extra_shadowed_by_off.get(turn.id, [])
-        if lives:
-            overlap_merged += 1
-            # 文本优选：若离线句明显更短(被切残)而单条实时句明显更长且完整，优选实时文本，仍保留离线精确秒级时间戳
-            best_text = turn.text
-            if len(lives) == 1 and turn.id in off_to_lives:
-                live_len = len(normalize_text(lives[0].text))
-                off_len = len(normalize_text(turn.text))
-                if live_len > math.ceil(off_len * 1.25) and live_len - off_len >= 4:
-                    best_text = lives[0].text
-            merged.append(
-                MergedEntry(
-                    id=f"m-{turn.id}",
-                    abs_epoch=turn.abs_epoch,
-                    has_seconds=True,
-                    speaker_id=turn.speaker_id,
-                    speaker_label=turn.speaker_label,
-                    text=best_text,
-                    source="merged",
-                    shadowed_live_ids=tuple(ln.id for ln in lives),
-                    offline_turn_ids=(turn.id,),
-                )
-            )
-        else:
-            if turn.is_self:
-                offline_self_added += 1
-            else:
-                offline_other_added += 1
-            merged.append(
-                MergedEntry(
-                    id=f"o-{turn.id}",
-                    abs_epoch=turn.abs_epoch,
-                    has_seconds=True,
-                    speaker_id=turn.speaker_id,
-                    speaker_label=turn.speaker_label,
-                    text=turn.text,
-                    source="offline",
-                    offline_turn_ids=(turn.id,),
-                )
-            )
-
-    live_only_kept = 0
-    for ln in live_sorted:
-        if ln.id in claimed_live:
-            continue
-        live_only_kept += 1
-        spk_label = ln.speaker or SELF_LABEL
-        spk_id = "me" if spk_label == SELF_LABEL else f"live:{spk_label}"
+    shadows: dict[int, list[str]] = {}
+    for ln in lives:
+        label = ln.speaker or SELF_LABEL
+        text = ln.text
+        near = range(
+            bisect.bisect_left(epochs, ln.epoch - window_sec), bisect.bisect_right(epochs, ln.epoch + window_sec)
+        )
+        if label == SELF_LABEL and near:
+            text, home = _unheard(text, track, near, offs)
+            if home is not None and not text:
+                shadows.setdefault(home, []).append(ln.id)
+                continue
         merged.append(
             MergedEntry(
                 id=ln.id,
                 abs_epoch=ln.epoch,
                 has_seconds=ln.has_seconds,
-                speaker_id=spk_id,
-                speaker_label=spk_label,
-                text=ln.text,
+                speaker_id="me" if label == SELF_LABEL else f"live:{label}",
+                speaker_label=label,
+                text=text,
                 source="live",
+            )
+        )
+    live_only_kept = len(merged)
+
+    for j, turn in enumerate(offs):
+        merged.append(
+            MergedEntry(
+                id=f"{'m' if j in shadows else 'o'}-{turn.id}",
+                abs_epoch=turn.abs_epoch,
+                has_seconds=True,
+                speaker_id=turn.speaker_id,
+                speaker_label=turn.speaker_label,
+                text=turn.text,
+                source="merged" if j in shadows else "offline",
+                shadowed_live_ids=tuple(shadows.get(j, ())),
+                offline_turn_ids=(turn.id,),
             )
         )
 
@@ -488,9 +498,9 @@ def merge_live_and_offline(
     stats = MergeStats(
         live_input=len(live_lines),
         offline_input=len(offline_turns),
-        overlap_merged=overlap_merged,
+        overlap_merged=len(shadows),
         live_only_kept=live_only_kept,
-        offline_self_added=offline_self_added,
-        offline_other_added=offline_other_added,
+        offline_self_added=sum(1 for j, t in enumerate(offs) if t.is_self and j not in shadows),
+        offline_other_added=sum(1 for t in offs if not t.is_self),
     )
     return merged, stats
